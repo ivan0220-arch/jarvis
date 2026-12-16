@@ -1,0 +1,49 @@
+[project]
+name = "jarvis-development-manager"
+version = "0.1.0"
+description = "JARVIS voice assistant + Development Manager multi-agent platform"
+requires-python = ">=3.11"
+
+dependencies = [
+    # Core
+    "psutil>=5.9",
+    "python-dotenv>=1.0",
+    "tzdata>=2024.1",
+
+    # Web / API
+    "fastapi>=0.115",
+    "starlette>=0.40",
+    "pydantic>=2.0",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "itsdangerous>=2.2",
+
+    # Telegram
+    "python-telegram-bot>=21.0",
+
+    # Voice / Audio
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "sounddevice>=0.4",
+    "soundfile>=0.12",
+    "faster-whisper>=1.0",
+    "pyttsx3>=2.90",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+testpaths = ["development_manager/tests", "jarvis/gateway/api"]
+addopts = "-v --tb=short"
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+[tool.setuptools.packages.find]
+include = ["development_manager*", "jarvis*"]
+exclude = ["logs*", "models*"]

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.R.V.I.S Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+    </style>
+</head>
+<body class="min-h-screen p-8">
+    <div class="max-w-6xl mx-auto">
+        <header class="mb-8 border-b border-gray-700 pb-4">
+            <h1 class="text-4xl font-bold text-blue-400">J.A.R.V.I.S <span class="text-gray-400 text-2xl font-light">| Панель управления</span></h1>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <!-- Левая колонка: Инструменты и Workflow -->
+            <div class="space-y-8 lg:col-span-1">
+                <!-- Инструменты -->
+                <div class="glass rounded-xl p-6">
+                    <h2 class="text-xl font-semibold mb-4 text-emerald-400">🛠️ Инструменты</h2>
+                    <div class="flex flex-col gap-2 mb-4">
+                        <select id="tool-select" class="bg-gray-800 text-white p-2 rounded border border-gray-600"></select>
+                        <input type="text" id="tool-args" placeholder='{"path": "main.py"}' class="bg-gray-800 text-white p-2 rounded border border-gray-600 text-sm">
+                        <button onclick="runTool()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-4 rounded transition">Выполнить Tool</button>
+                    </div>
+                    <pre id="tool-result" class="p-3 bg-black/50 rounded text-xs text-green-300 overflow-auto max-h-40"></pre>
+                </div>
+
+                <!-- Workflow -->
+                <div class="glass rounded-xl p-6 border-blue-500/30">
+                    <h2 class="text-xl font-semibold mb-4 text-blue-400">🚀 Workflow Engine</h2>
+                    <button onclick="runWorkflow()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded transition mb-2">Обычный Workflow</button>
+                    <button onclick="runApprovalWorkflow()" class="w-full bg-yellow-600 hover:bg-yellow-500 text-white font-bold py-2 px-4 rounded transition shadow-lg shadow-yellow-500/20">Запустить Workflow с Approval</button>
+                    <pre id="workflow-result" class="mt-4 p-3 bg-black/50 rounded text-xs text-blue-300 overflow-auto max-h-40"></pre>
+                </div>
+
+                <!-- Блок Approval -->
+                <div class="glass rounded-xl p-6 border-yellow-500/50 bg-yellow-900/20">
+                    <h2 class="text-xl font-semibold mb-4 text-yellow-400">🔔 Ожидают подтверждения</h2>
+                    <div id="approvals-list" class="space-y-3">
+                        <p class="text-sm text-gray-400">Нет активных запросов</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Правая колонка: История задач -->
+            <div class="glass rounded-xl p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4 text-cyan-400">Системный монитор</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-slate-900/60 rounded-lg p-4">
+            <div class="text-sm text-gray-400">CPU</div>
+            <div id="system-cpu" class="text-2xl font-semibold">—</div>
+        </div>
+        <div class="bg-slate-900/60 rounded-lg p-4">
+            <div class="text-sm text-gray-400">RAM</div>
+            <div id="system-ram" class="text-2xl font-semibold">—</div>
+            <div id="system-ram-details" class="text-xs text-gray-400 mt-1">—</div>
+        </div>
+    </div>
+    <div class="mt-4 space-y-2 text-sm">
+        <div>ОС: <span id="system-os">—</span></div>
+        <div>Процессор: <span id="system-processor">—</span></div>
+        <div>Диски: <span id="system-disks">—</span></div>
+        <div class="text-xs text-gray-500">Обновлено: <span id="system-updated">—</span></div>
+    </div>
+</div>
+
+<div class="glass rounded-xl p-6 lg:col-span-2">
+                <h2 class="text-xl font-semibold mb-4 text-purple-400">📋 История задач (KnowledgeBase)</h2>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-gray-600 text-gray-400">
+                                <th class="p-3">Статус</th>
+                                <th class="p-3">Task ID</th>
+                                <th class="p-3">Агент</th>
+                                <th class="p-3">Описание</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tasks-table">
+                            <tr><td colspan="4" class="p-3 text-center text-gray-500">Загрузка...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function loadSystemStats() {
+            try {
+                const res = await fetch('/api/system/stats');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const data = await res.json();
+
+                document.getElementById('system-cpu').textContent =
+                    data.cpu_usage_percent.toFixed(1) + '%';
+
+                document.getElementById('system-ram').textContent =
+                    data.ram_usage_percent.toFixed(1) + '%';
+
+                document.getElementById('system-ram-details').textContent =
+                    `${data.ram_available_gb} GB свободно из ${data.ram_total_gb} GB`;
+
+                document.getElementById('system-os').textContent =
+                    `${data.os} ${data.os_version}`;
+
+                document.getElementById('system-processor').textContent =
+                    data.processor;
+
+                document.getElementById('system-disks').textContent =
+                    data.disk_info;
+
+                document.getElementById('system-updated').textContent =
+                    new Date().toLocaleTimeString('ru-RU');
+            } catch (error) {
+                document.getElementById('system-updated').textContent =
+                    'Ошибка обновления: ' + error.message;
+            }
+        }
+
+        async function loadTools() {
+            const res = await fetch('/api/tools');
+            const data = await res.json();
+            const select = document.getElementById('tool-select');
+            select.innerHTML = '';
+            data.tools.forEach(tool => { select.innerHTML += `<option value="${tool}">${tool}</option>`; });
+        }
+
+        async function loadTasks() {
+            const res = await fetch('/api/tasks');
+            const data = await res.json();
+            const tbody = document.getElementById('tasks-table');
+            tbody.innerHTML = '';
+            if (data.tasks.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" class="p-3 text-center text-gray-500">Задач пока нет</td></tr>';
+                return;
+            }
+            data.tasks.forEach(task => {
+                const color = task.success ? 'text-emerald-400' : 'text-red-400';
+                const icon = task.success ? '✅' : '❌';
+                tbody.innerHTML += `
+                    <tr class="border-b border-gray-700/50 hover:bg-white/5 transition">
+                        <td class="p-3 ${color}">${icon}</td>
+                        <td class="p-3 font-mono text-sm">${task.task_id}</td>
+                        <td class="p-3">${task.agent}</td>
+                        <td class="p-3 text-gray-300">${task.description}</td>
+                    </tr>
+                `;
+            });
+        }
+
+        async function loadApprovals() {
+            const res = await fetch('/api/approvals');
+            const data = await res.json();
+            const list = document.getElementById('approvals-list');
+            if (data.pending.length === 0) {
+                list.innerHTML = '<p class="text-sm text-gray-400">Нет активных запросов</p>';
+                return;
+            }
+            list.innerHTML = '';
+            data.pending.forEach(req => {
+                list.innerHTML += `
+                    <div class="bg-gray-800 p-3 rounded border border-yellow-600 flex flex-col gap-2">
+                        <p class="text-sm font-semibold">${req.reason}</p>
+                        <p class="text-xs text-gray-400 font-mono">ID: ${req.request_id}</p>
+                        <div class="flex gap-2 mt-2">
+                            <button onclick="resolveApproval('${req.request_id}', 'grant')" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold">Одобрить</button>
+                            <button onclick="resolveApproval('${req.request_id}', 'reject')" class="bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold">Отклонить</button>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        async function runTool() {
+            const toolName = document.getElementById('tool-select').value;
+            const argsInput = document.getElementById('tool-args').value;
+            const resultPre = document.getElementById('tool-result');
+            let args = {};
+            try { if (argsInput.trim()) args = JSON.parse(argsInput); } 
+            catch (e) { resultPre.textContent = "Ошибка JSON"; return; }
+            resultPre.textContent = "Выполняется...";
+            const res = await fetch(`/api/tools/${toolName}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ arguments: args })
+            });
+            const data = await res.json();
+            resultPre.textContent = JSON.stringify(data, null, 2);
+            loadTasks();
+        }
+
+        async function runWorkflow() {
+            const resultPre = document.getElementById('workflow-result');
+            resultPre.textContent = "Выполнение...";
+            const res = await fetch('/api/workflows/demo', { method: 'POST' });
+            const data = await res.json();
+            resultPre.textContent = JSON.stringify(data, null, 2);
+            loadTasks();
+        }
+
+        async function runApprovalWorkflow() {
+            const resultPre = document.getElementById('workflow-result');
+            resultPre.textContent = "Workflow запущен в фоне. Ожидайте запроса в блоке подтверждений...";
+            await fetch('/api/workflows/approval-demo', { method: 'POST' });
+            // Запрос вернется мгновенно, так как задача в фоне
+        }
+
+        async function resolveApproval(id, action) {
+            await fetch(`/api/approvals/${id}/${action}`, { method: 'POST' });
+            loadApprovals();
+            loadTasks(); // Обновляем историю, так как workflow продолжится
+        }
+
+        // Инициализация и автообновление
+        loadTools();
+        loadSystemStats();
+        setInterval(loadSystemStats, 3000);
+        loadTasks();
+        loadApprovals();
+        setInterval(loadTasks, 5000);
+        setInterval(loadApprovals, 2000); // Быстрый опрос для подтверждений
+    </script>
+</body>
+</html>
