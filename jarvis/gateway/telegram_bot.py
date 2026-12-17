@@ -12,7 +12,7 @@ from telegram.request import HTTPXRequest
 
 from development_manager.core.secret_masker import mask_secrets, SecretMaskFilter
 from jarvis.core.engine import JarvisEngine
-
+from jarvis.core.scheduler_service import SchedulerService
 
 # Настройка логирования
 logging.basicConfig(
@@ -237,6 +237,40 @@ def main():
         MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text)
     )
     application.add_handler(MessageHandler(filters.VOICE, handle_voice))
+    
+        # #158: SchedulerService — напоминания в Telegram
+    async def _notify_owner(task: dict, response: str) -> None:
+        allowed = _allowed_ids()
+        if not allowed:
+            logger.warning("Scheduler: TELEGRAM_ALLOWED_IDS пуст — некому отправлять")
+            return
+        text = f"⏰ Напоминание #{task['task_id']}\n\n{response}"
+        for user_id in allowed:
+            try:
+                await application.bot.send_message(chat_id=user_id, text=text[:4000])
+            except Exception as e:
+                logger.error(f"Failed to send reminder to {user_id}: {e}")
+
+    scheduler = SchedulerService(
+        jarvis_engine=jarvis,
+        db_path="development_manager/storage/data/scheduler.sqlite3",
+        check_interval=30,
+        on_task_done=_notify_owner,
+    )
+
+    async def _post_init(app):
+        await scheduler.start()
+
+    async def _post_shutdown(app):
+        await scheduler.stop()
+
+    application.post_init = _post_init
+    application.post_shutdown = _post_shutdown
+
+    print("Бот запущен. Текстовые и голосовые команды активны.")
+    print("Scheduler: напоминания будут приходить в чат.")
+    print("Нажмите Ctrl+C для остановки.")
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
 
     print("Бот запущен. Текстовые и голосовые команды активны.")
     print("Нажмите Ctrl+C для остановки.")
