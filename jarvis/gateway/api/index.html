@@ -10,11 +10,6 @@
     --bg: #030a14;
     --panel: rgba(9, 22, 40, 0.72);
     --border: rgba(56, 189, 248, 0.22);
-    --cyan: #38bdf8;
-    --blue: #2563eb;
-    --green: #22c55e;
-    --purple: #a855f7;
-    --orange: #f59e0b;
   }
   * { box-sizing: border-box; }
   body {
@@ -22,7 +17,7 @@
     background: var(--bg);
     color: #e2e8f0;
     font-family: 'Segoe UI', Tahoma, sans-serif;
-    overflow: hidden;
+    overflow-x: hidden;
   }
   .app-bg {
     position: fixed; inset: 0; z-index: 0;
@@ -31,20 +26,10 @@
       radial-gradient(circle at 20% 80%, rgba(14, 165, 233, .18), transparent 45%),
       linear-gradient(135deg, #020610 0%, #061326 55%, #020610 100%);
   }
-  .app-bg::after {
-    content: "";
-    position: absolute; inset: 0;
-    background-image: url('bg.jpg');
-    background-size: cover;
-    background-position: center;
-    opacity: .28;
-    mix-blend-mode: screen;
-  }
   .glass {
-    background: var(--panel);
-    backdrop-filter: blur(14px);
+    background: rgba(9, 22, 40, 0.92);
     border: 1px solid var(--border);
-    box-shadow: 0 0 24px rgba(14, 165, 233, .08), inset 0 0 18px rgba(56, 189, 248, .04);
+    box-shadow: 0 0 24px rgba(14, 165, 233, .08);
   }
   .glow-cyan { box-shadow: 0 0 18px rgba(56, 189, 248, .35); }
   .sidebar-item {
@@ -86,8 +71,7 @@
 
 <div class="relative z-10 flex h-screen">
 
-  <!-- ================= SIDEBAR ================= -->
-  <aside class="w-64 shrink-0 p-4 flex flex-col gap-4 border-r border-sky-500/15 bg-black/20 backdrop-blur-md">
+  <aside class="w-64 shrink-0 p-4 flex flex-col gap-4 border-r border-sky-500/15 bg-black/40">
     <div class="flex flex-col items-center pt-2 pb-4">
       <div class="w-20 h-20 rounded-full border-2 border-sky-400/60 flex items-center justify-center glow-cyan bg-sky-500/10">
         <span class="text-3xl">⚛️</span>
@@ -97,32 +81,30 @@
     </div>
 
     <nav class="flex flex-col gap-1 scroll flex-1">
-      <div class="sidebar-item active" data-tab="dashboard">🏠 анель</div>
-      <div class="sidebar-item" data-tab="chat">💬 -чат</div>
-      <div class="sidebar-item" data-tab="agents">👥 генты</div>
-      <div class="sidebar-item" data-tab="tasks">✅ адачи</div>
-      <div class="sidebar-item" data-tab="dev">⚙️ енеджер разработки</div>
-      <div class="sidebar-item" data-tab="voice">🎙️ олос</div>
-      <div class="sidebar-item" data-tab="resources">📊 есурсы</div>
-      <div class="sidebar-item" data-tab="logs">📜 урналы</div>
-      <div class="sidebar-item" data-tab="settings">⚙️ астройки</div>
+      <div class="sidebar-item active" data-tab="dashboard">🏠 Панель</div>
+      <div class="sidebar-item" data-tab="chat">💬 ИИ-чат</div>
+      <div class="sidebar-item" data-tab="agents">👥 Агенты</div>
+      <div class="sidebar-item" data-tab="tasks">✅ Задачи</div>
+      <div class="sidebar-item" data-tab="dev">⚙️ Менеджер разработки</div>
+      <div class="sidebar-item" data-tab="voice">🎙️ Голос</div>
+      <div class="sidebar-item" data-tab="resources">📊 Ресурсы</div>
+      <div class="sidebar-item" data-tab="logs">📜 Журналы</div>
+      <div class="sidebar-item" data-tab="settings">⚙️ Настройки</div>
     </nav>
 
     <div class="glass rounded-xl p-3 flex items-center gap-3">
       <div class="w-9 h-9 rounded-full bg-sky-500/20 flex items-center justify-center">👤</div>
       <div class="flex-1">
-        <p class="text-sm font-semibold">дминистратор</p>
-        <p class="text-xs text-emerald-400">●  сети</p>
+        <p class="text-sm font-semibold">Администратор</p>
+        <p class="text-xs text-emerald-400">● В сети</p>
       </div>
-      <button onclick="logout()" title="ыйти" class="text-slate-400 hover:text-red-400">⏻</button>
+      <button onclick="logout()" title="Выйти" class="text-slate-400 hover:text-red-400">⏻</button>
     </div>
   </aside>
 
-  <!-- ================= MAIN ================= -->
   <main class="flex-1 flex flex-col min-w-0">
 
-    <!-- TOP BAR -->
-    <header class="h-14 px-6 flex items-center justify-between border-b border-sky-500/15 bg-black/25 backdrop-blur">
+    <header class="h-14 px-6 flex items-center justify-between border-b border-sky-500/15 bg-black/50">
       <div class="flex items-center gap-4 text-sm">
         <span class="flex items-center gap-2 text-emerald-400">
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -139,25 +121,22 @@
       </div>
     </header>
 
-    <!-- CONTENT -->
     <div class="flex-1 scroll p-6 pb-24 space-y-6">
 
-      <!-- HERO -->
       <section class="glass rounded-2xl p-6 flex items-center justify-between relative overflow-hidden">
         <div>
-          <h2 class="text-3xl font-bold">обро пожаловать, <span class="text-sky-400">ван</span>!</h2>
+          <h2 class="text-3xl font-bold">Добро пожаловать, <span class="text-sky-400">Иван</span>!</h2>
           <p class="text-slate-400 mt-1">J.A.R.V.I.S. готов к работе</p>
         </div>
         <div class="text-6xl opacity-30">🤖</div>
       </section>
 
-      <!-- METRICS -->
       <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="metric-card glass border-sky-500/30">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center text-sky-400">🧠</div>
             <div>
-              <p class="text-xs text-slate-400">роцессор</p>
+              <p class="text-xs text-slate-400">Процессор</p>
               <p id="m-cpu" class="text-2xl font-bold">—</p>
             </div>
           </div>
@@ -168,7 +147,7 @@
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">💾</div>
             <div>
-              <p class="text-xs text-slate-400">амять</p>
+              <p class="text-xs text-slate-400">Память</p>
               <p id="m-ram" class="text-2xl font-bold">—</p>
             </div>
           </div>
@@ -179,7 +158,7 @@
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">🎮</div>
             <div>
-              <p class="text-xs text-slate-400">идеокарта</p>
+              <p class="text-xs text-slate-400">Видеокарта</p>
               <p id="m-gpu" class="text-2xl font-bold">—</p>
             </div>
           </div>
@@ -190,7 +169,7 @@
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-orange-500/15 flex items-center justify-center text-orange-400">💽</div>
             <div>
-              <p class="text-xs text-slate-400">иск</p>
+              <p class="text-xs text-slate-400">Диск</p>
               <p id="m-disk" class="text-2xl font-bold">—</p>
             </div>
           </div>
@@ -198,58 +177,51 @@
         </div>
       </section>
 
-      <!-- 3 COLUMNS -->
       <section class="grid grid-cols-1 xl:grid-cols-3 gap-4">
 
-        <!-- AGENTS -->
         <div class="glass rounded-2xl p-5">
-          <h3 class="font-semibold mb-3">ктивные агенты (<span id="agents-count">0</span>)</h3>
+          <h3 class="font-semibold mb-3">Активные агенты (<span id="agents-count">0</span>)</h3>
           <div id="agents-list" class="space-y-3 text-sm">
-            <p class="text-slate-500">агрузка...</p>
+            <p class="text-slate-500">Загрузка...</p>
           </div>
         </div>
 
-        <!-- TASKS -->
         <div class="glass rounded-2xl p-5">
           <h3 class="font-semibold mb-3">Текущие задачи (<span id="tasks-count">0</span>)</h3>
           <div id="tasks-list" class="space-y-3 text-sm max-h-64 scroll">
-            <p class="text-slate-500">агрузка...</p>
+            <p class="text-slate-500">Загрузка...</p>
           </div>
         </div>
 
-        <!-- LOGS -->
         <div class="glass rounded-2xl p-5">
           <h3 class="font-semibold mb-3">Системный журнал</h3>
           <div id="logs-list" class="space-y-2 text-xs max-h-64 scroll">
-            <p class="text-slate-500">агрузка...</p>
+            <p class="text-slate-500">Загрузка...</p>
           </div>
         </div>
 
       </section>
 
-      <!-- APPROVAL -->
       <section class="glass rounded-2xl p-5 border-yellow-500/30 hidden" id="approval-section">
-        <h3 class="font-semibold mb-3 text-yellow-400">🔔 жидают подтверждения</h3>
+        <h3 class="font-semibold mb-3 text-yellow-400">🔔 Ожидают подтверждения</h3>
         <div id="approvals-list" class="space-y-3"></div>
       </section>
 
-      <!-- TOKEN USAGE -->
       <section class="glass rounded-2xl p-5 border-cyan-500/30">
-        <h3 class="font-semibold mb-3 text-cyan-400">📊 асход токенов (7 дней)</h3>
+        <h3 class="font-semibold mb-3 text-cyan-400">📊 Расход токенов (7 дней)</h3>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
           <div>Стоимость: <span id="usage-cost" class="font-mono text-cyan-300">—</span></div>
-          <div>ход: <span id="usage-tin" class="font-mono">—</span></div>
-          <div>ыход: <span id="usage-tout" class="font-mono">—</span></div>
+          <div>Вход: <span id="usage-tin" class="font-mono">—</span></div>
+          <div>Выход: <span id="usage-tout" class="font-mono">—</span></div>
         </div>
       </section>
 
     </div>
 
-    <!-- COMMAND BAR -->
     <footer class="absolute bottom-0 left-64 right-0 p-4 bg-gradient-to-t from-black/80 to-transparent">
       <div class="glass rounded-2xl p-2 flex items-center gap-3">
-        <button class="w-11 h-11 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 glow-cyan" title="олос (скоро)">🎙️</button>
-        <input id="cmd-input" class="cmd-input flex-1 rounded-xl px-4 py-3 text-sm" placeholder="ведите команду JARVIS..." />
+        <button class="w-11 h-11 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 glow-cyan" title="Голос (скоро)">🎙️</button>
+        <input id="cmd-input" class="cmd-input flex-1 rounded-xl px-4 py-3 text-sm" placeholder="Введите команду JARVIS..." />
         <button onclick="sendCommand()" class="w-11 h-11 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 flex items-center justify-center text-white font-bold hover:opacity-90">➤</button>
       </div>
     </footer>
@@ -257,11 +229,9 @@
   </main>
 </div>
 
-<!-- TOAST CONTAINER -->
 <div id="toasts" class="fixed top-4 right-4 z-50 space-y-2"></div>
 
 <script>
-// ========== UTILS ==========
 function $(id) { return document.getElementById(id); }
 
 async function api(url, opts={}) {
@@ -275,7 +245,6 @@ async function logout() {
   location.href = '/login';
 }
 
-// ========== CLOCK ==========
 function updateClock() {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -284,7 +253,6 @@ function updateClock() {
 updateClock();
 setInterval(updateClock, 1000);
 
-// ========== SPARKLINES ==========
 const history = { cpu: [], ram: [], gpu: [], disk: [] };
 const MAX_POINTS = 30;
 
@@ -311,32 +279,27 @@ function drawSpark(canvasId, data, color) {
   ctx.stroke();
 }
 
-// ========== METRICS ==========
 async function loadMetrics() {
   try {
     const res = await api('/api/system/stats');
     if (!res.ok) return;
     const m = await res.json();
 
-    // CPU
     const cpu = m.cpu_usage_percent ?? 0;
     $('m-cpu').textContent = Math.round(cpu) + '%';
     history.cpu.push(cpu); if (history.cpu.length > MAX_POINTS) history.cpu.shift();
     drawSpark('spark-cpu', history.cpu, '#38bdf8');
 
-    // RAM
     const ram = m.ram_usage_percent ?? 0;
     $('m-ram').textContent = Math.round(ram) + '%';
     history.ram.push(ram); if (history.ram.length > MAX_POINTS) history.ram.shift();
     drawSpark('spark-ram', history.ram, '#22c55e');
 
-    // GPU (если есть в ответе)
     const gpu = m.gpu_usage_percent ?? null;
     $('m-gpu').textContent = gpu !== null ? Math.round(gpu) + '%' : 'N/A';
     history.gpu.push(gpu || 0); if (history.gpu.length > MAX_POINTS) history.gpu.shift();
     drawSpark('spark-gpu', history.gpu, '#a855f7');
 
-    // DISK
     const disk = m.disk_usage_percent ?? null;
     $('m-disk').textContent = disk !== null ? Math.round(disk) + '%' : '—';
     history.disk.push(disk || 0); if (history.disk.length > MAX_POINTS) history.disk.shift();
@@ -346,7 +309,6 @@ async function loadMetrics() {
 loadMetrics();
 setInterval(loadMetrics, 2000);
 
-// ========== AGENTS ==========
 async function loadAgents() {
   try {
     const res = await api('/api/agents/status');
@@ -355,7 +317,7 @@ async function loadAgents() {
     const list = $('agents-list');
     list.innerHTML = '';
     data.agents.forEach(a => {
-      const ready = a.label === 'отов';
+      const ready = a.label === 'Готов';
       list.innerHTML += `
         <div class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5">
           <div class="flex items-center gap-2">
@@ -370,7 +332,6 @@ async function loadAgents() {
 loadAgents();
 setInterval(loadAgents, 5000);
 
-// ========== TASKS ==========
 async function loadTasks() {
   try {
     const res = await api('/api/tasks');
@@ -378,7 +339,7 @@ async function loadTasks() {
     $('tasks-count').textContent = data.tasks.length;
     const list = $('tasks-list');
     if (!data.tasks.length) {
-      list.innerHTML = '<p class="text-slate-500">адач пока нет</p>';
+      list.innerHTML = '<p class="text-slate-500">Задач пока нет</p>';
       return;
     }
     list.innerHTML = data.tasks.slice(0, 8).map(t => `
@@ -405,7 +366,6 @@ async function loadTasks() {
 loadTasks();
 setInterval(loadTasks, 10000);
 
-// ========== APPROVALS ==========
 async function loadApprovals() {
   try {
     const res = await api('/api/approvals');
@@ -424,8 +384,8 @@ async function loadApprovals() {
           <p class="text-xs text-slate-400 font-mono">ID: ${req.request_id}</p>
         </div>
         <div class="flex gap-2">
-          <button onclick="resolveApproval('${req.request_id}', 'grant')" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold">добрить</button>
-          <button onclick="resolveApproval('${req.request_id}', 'reject')" class="bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold">тклонить</button>
+          <button onclick="resolveApproval('${req.request_id}', 'grant')" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold">Одобрить</button>
+          <button onclick="resolveApproval('${req.request_id}', 'reject')" class="bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold">Отклонить</button>
         </div>
       </div>
     `).join('');
@@ -439,7 +399,6 @@ async function resolveApproval(id, action) {
 loadApprovals();
 setInterval(loadApprovals, 5000);
 
-// ========== USAGE ==========
 async function loadUsage() {
   try {
     const res = await api('/api/usage/stats');
@@ -453,7 +412,6 @@ async function loadUsage() {
 loadUsage();
 setInterval(loadUsage, 15000);
 
-// ========== COMMAND BAR ==========
 async function sendCommand() {
   const input = $('cmd-input');
   const text = input.value.trim();
@@ -466,9 +424,9 @@ async function sendCommand() {
       body: JSON.stringify({ text })
     });
     const data = await res.json();
-    showToast('JARVIS', data.success ? data.response : ('шибка: ' + data.error));
+    showToast('JARVIS', data.success ? data.response : ('Ошибка: ' + data.error));
   } catch (e) {
-    showToast('шибка', String(e));
+    showToast('Ошибка', String(e));
   }
 }
 $('cmd-input').addEventListener('keydown', e => {
@@ -483,7 +441,6 @@ function showToast(title, text) {
   setTimeout(() => el.remove(), 6000);
 }
 
-// ========== WEBSOCKET ==========
 let ws = null;
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -508,14 +465,13 @@ function connectWS() {
 }
 connectWS();
 
-// ========== SIDEBAR ==========
 document.querySelectorAll('.sidebar-item').forEach(el => {
   el.addEventListener('click', () => {
     document.querySelectorAll('.sidebar-item').forEach(x => x.classList.remove('active'));
     el.classList.add('active');
     const tab = el.dataset.tab;
     if (tab !== 'dashboard') {
-      showToast('аздел', `${el.textContent.trim()} — в разработке. Скоро подключим.`);
+      showToast('Раздел', `${el.textContent.trim()} — в разработке. Скоро подключим.`);
     }
   });
 });
