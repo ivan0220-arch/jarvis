@@ -1,4 +1,5 @@
 ﻿import os
+import psutil
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -246,6 +247,11 @@ async def get_usage_stats(days: int = 7):
 
 @app.get("/api/system/stats")
 def get_system_stats():
+    try:
+        disk_percent = psutil.disk_usage(os.path.abspath(os.sep)).percent
+    except Exception:
+        disk_percent = None
+
     return {
         "os": system_info.get_os(),
         "os_version": system_info.get_os_version(),
@@ -256,6 +262,7 @@ def get_system_stats():
         "ram_total_gb": system_info.get_ram_total(),
         "ram_available_gb": system_info.get_ram_available(),
         "ram_usage_percent": system_info.get_ram_usage(),
+        "disk_usage_percent": disk_percent,
         "disk_info": system_info.get_disk_info(),
     }
 
