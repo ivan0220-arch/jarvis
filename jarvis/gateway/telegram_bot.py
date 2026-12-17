@@ -12,7 +12,7 @@ from telegram.request import HTTPXRequest
 
 from development_manager.core.secret_masker import mask_secrets, SecretMaskFilter
 from jarvis.core.engine import JarvisEngine
-from jarvis.voice.speech_to_text import SpeechToText
+
 
 # Настройка логирования
 logging.basicConfig(
@@ -142,6 +142,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Загрузка нейросети для распознавания речи "
             "(первый раз это занимает время)..."
         )
+        from jarvis.voice.speech_to_text import SpeechToText
         stt_model = SpeechToText(model_size="small")
 
     await update.message.reply_text("Слушаю...")
