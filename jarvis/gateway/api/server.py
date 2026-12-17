@@ -28,6 +28,7 @@ from development_manager.agents.agent_registry import AgentRegistry
 from development_manager.agents.architect_agent import ArchitectAgent
 from development_manager.agents.developer_agent import DeveloperAgent
 from development_manager.agents.security_agent import SecurityAgent
+from development_manager.agents.testing_agent import TestingAgent
 from development_manager.core.orchestrator_component import OrchestratorComponent
 from development_manager.execution.workflow_engine import (
     Workflow,
@@ -79,6 +80,7 @@ wf_registry = AgentRegistry()
 wf_registry.register(ArchitectAgent(tools=tools))
 wf_registry.register(DeveloperAgent(tools=tools))
 wf_registry.register(SecurityAgent(tools=tools))
+wf_registry.register(TestingAgent(tools=tools))
 
 wf_orch = OrchestratorComponent(wf_registry)
 wf_app.registry.register(wf_orch)
@@ -443,6 +445,57 @@ async def websocket_events(websocket: WebSocket):
         pass
     finally:
         await websocket_manager.disconnect(websocket)
+# ============================================================
+# #Дэшборд: агенты + команда JARVIS
+# ============================================================
+
+class CommandRequest(BaseModel):
+    text: str
+
+
+_jarvis_instance = None
+
+
+def _get_jarvis():
+    """Ленивая инициализация JarvisEngine (чтобы не грузить при старте)."""
+    global _jarvis_instance
+    if _jarvis_instance is None:
+        from jarvis.core.engine import JarvisEngine
+        _jarvis_instance = JarvisEngine()
+    return _jarvis_instance
+
+
+@app.get("/api/agents/status")
+async def get_agents_status():
+    """Статусы зарегистрированных агентов (для дашборда)."""
+    result = []
+    for agent in wf_registry:
+        state = agent.state.value if hasattr(agent, "state") else "unknown"
+        label = {
+            "running": "Готов",
+            "ready": "Готов",
+            "stopped": "Остановлен",
+            "created": "Создан",
+            "failed": "Ошибка",
+        }.get(state, state)
+        result.append({
+            "name": agent.metadata.name,
+            "description": agent.metadata.description,
+            "state": state,
+            "label": label,
+        })
+    return {"agents": result}
+
+
+@app.post("/api/command")
+async def run_command(payload: CommandRequest):
+    """Выполняет текстовую команду через JarvisEngine (для командной строки дашборда)."""
+    try:
+        jarvis = _get_jarvis()
+        response = jarvis.process_command(payload.text)
+        return {"success": True, "response": str(response)}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
 
 
 if __name__ == "__main__":
