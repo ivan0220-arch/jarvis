@@ -1029,3 +1029,91 @@ async def test_monitor_info_without_monitors(monkeypatch):
     assert result.output["count"] == 0
     assert result.output["monitors"] == []
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", [
+    "minimize", "maximize", "restore", "close", "focus", "move", "resize",
+])
+async def test_window_control_operations(monkeypatch, action):
+    import ctypes
+
+    approval = ApprovalSystem()
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeUser32:
+        def IsWindow(self, hwnd):
+            return hwnd == 123
+
+        def ShowWindow(self, hwnd, command):
+            assert hwnd == 123
+            assert command in (3, 6, 9)
+            return 1
+
+        def SetForegroundWindow(self, hwnd):
+            return 1
+
+        def PostMessageW(self, hwnd, message, wparam, lparam):
+            assert message == 0x0010
+            return 1
+
+        def SetWindowPos(self, hwnd, insert_after, x, y, width, height, flags):
+            assert hwnd == 123
+            return 1
+
+    class FakeWindll:
+        user32 = FakeUser32()
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(ctypes, "windll", FakeWindll(), raising=False)
+
+    arguments = {
+        "operation": "window_control",
+        "action": action,
+        "hwnd": 123,
+    }
+    if action in ("move", "resize"):
+        arguments.update({"x": 100, "y": 200})
+    if action == "resize":
+        arguments.update({"width": 800, "height": 600})
+
+    result = await WindowsClientTool(approval_system=approval).run(
+        ToolRequest(name="windows_client", arguments=arguments)
+    )
+
+    assert result.success is True
+    assert result.output["action"] == action
+    assert result.output["hwnd"] == 123
+
+
+@pytest.mark.asyncio
+async def test_window_control_requires_approval():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "window_control",
+            "action": "minimize",
+            "hwnd": 123,
+        },
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem is required" in result.error
+
+
+@pytest.mark.asyncio
+async def test_window_control_rejects_invalid_action():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "window_control",
+            "action": "invalid",
+            "hwnd": 123,
+        },
+    ))
+
+    assert result.success is False
+    assert "Action must be" in result.error
+

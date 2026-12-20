@@ -44,6 +44,7 @@ class WindowsClientTool(Tool):
             "set_clipboard": self._set_clipboard,
             "lock_screen": self._lock_screen,
             "get_active_window": self._get_active_window,
+            "window_control": self._window_control,
             "keyboard_input": self._keyboard_input,
             "mouse_control": self._mouse_control,
             "monitor_info": self._monitor_info,
@@ -652,6 +653,90 @@ class WindowsClientTool(Tool):
             "path": str(path),
             "count": len(entries),
             "entries": entries,
+        })
+
+
+    async def _window_control(self, request: ToolRequest) -> ToolResult:
+        action = request.arguments.get("action")
+        allowed_actions = ("minimize", "maximize", "restore", "close", "focus", "move", "resize")
+
+        if action not in allowed_actions:
+            return self._error(
+                "Action must be minimize, maximize, restore, close, focus, move, or resize"
+            )
+
+        hwnd = request.arguments.get("hwnd")
+        title = request.arguments.get("title")
+
+        if hwnd is not None and (
+            not isinstance(hwnd, int) or isinstance(hwnd, bool) or hwnd <= 0
+        ):
+            return self._error("hwnd must be a positive integer")
+
+        if title is not None and (not isinstance(title, str) or not title.strip()):
+            return self._error("title must be a non-empty string")
+
+        if hwnd is None and title is None:
+            import ctypes
+            hwnd = ctypes.windll.user32.GetForegroundWindow()
+
+        if action in ("move", "resize"):
+            x = request.arguments.get("x")
+            y = request.arguments.get("y")
+            if any(not isinstance(v, int) or isinstance(v, bool) for v in (x, y)):
+                return self._error("Integer x and y coordinates are required")
+
+            if action == "resize":
+                width = request.arguments.get("width")
+                height = request.arguments.get("height")
+                if any(
+                    not isinstance(v, int) or isinstance(v, bool) or v <= 0
+                    for v in (width, height)
+                ):
+                    return self._error("Positive integer width and height are required")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Windows window control: {action}",
+            step_id=request.context.get("step_id", ""),
+        )
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Window control was not approved")
+
+        import ctypes
+        user32 = ctypes.windll.user32
+
+        if title is not None:
+            hwnd = user32.FindWindowW(None, title)
+
+        if not hwnd or not user32.IsWindow(hwnd):
+            return self._error("Target window not found")
+
+        if action == "minimize":
+            user32.ShowWindow(hwnd, 6)
+        elif action == "maximize":
+            user32.ShowWindow(hwnd, 3)
+        elif action == "restore":
+            user32.ShowWindow(hwnd, 9)
+        elif action == "focus":
+            user32.ShowWindow(hwnd, 9)
+            if not user32.SetForegroundWindow(hwnd):
+                return self._error("Failed to focus target window")
+        elif action == "close":
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)
+        elif action == "move":
+            if not user32.SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004):
+                return self._error("Failed to move target window")
+        elif action == "resize":
+            if not user32.SetWindowPos(hwnd, 0, 0, 0, width, height, 0x0002 | 0x0004):
+                return self._error("Failed to resize target window")
+
+        return self._success({
+            "action": action,
+            "hwnd": int(hwnd),
+            "success": True,
         })
 
     def _success(self, output: dict) -> ToolResult:
