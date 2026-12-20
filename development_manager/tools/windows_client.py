@@ -40,6 +40,7 @@ class WindowsClientTool(Tool):
             "launch_app": self._launch_app,
             "open_url": self._open_url,
             "take_screenshot": self._take_screenshot,
+            "get_clipboard": self._get_clipboard,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -275,6 +276,44 @@ class WindowsClientTool(Tool):
             "width": image.width,
             "height": image.height,
             "captured": True,
+        })
+
+    async def _get_clipboard(self, request: ToolRequest) -> ToolResult:
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason="Read Windows clipboard",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Clipboard access was not approved")
+
+        result = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-Clipboard -Raw",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            shell=False,
+        )
+
+        if result.returncode != 0:
+            return self._error(
+                result.stderr.strip() or "Failed to read clipboard"
+            )
+
+        return self._success({
+            "text": result.stdout,
+            "read": True,
         })
 
     async def _terminate_process(
