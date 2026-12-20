@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import platform
 import subprocess
@@ -44,6 +44,7 @@ class WindowsClientTool(Tool):
             "set_clipboard": self._set_clipboard,
             "lock_screen": self._lock_screen,
             "get_active_window": self._get_active_window,
+            "keyboard_input": self._keyboard_input,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -409,6 +410,79 @@ class WindowsClientTool(Tool):
             "process_name": process_name,
         })
 
+
+    async def _keyboard_input(self, request: ToolRequest) -> ToolResult:
+        text = request.arguments.get("text")
+
+        if not isinstance(text, str) or not text:
+            return self._error("A non-empty 'text' string is required")
+
+        if len(text) > 1000:
+            return self._error("Text must not exceed 1000 characters")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Type text using Windows keyboard ({len(text)} characters)",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Keyboard input was not approved")
+
+        import ctypes
+        from ctypes import wintypes
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", wintypes.WORD),
+                ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+
+        class INPUT_UNION(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [
+                ("type", wintypes.DWORD),
+                ("union", INPUT_UNION),
+            ]
+
+        KEYEVENTF_UNICODE = 0x0004
+        KEYEVENTF_KEYUP = 0x0002
+        INPUT_KEYBOARD = 1
+
+        user32 = ctypes.windll.user32
+        sent = 0
+
+        for character in text:
+            inputs = (INPUT * 2)()
+            inputs[0].type = INPUT_KEYBOARD
+            inputs[0].union.ki = KEYBDINPUT(
+                0, ord(character), KEYEVENTF_UNICODE, 0, None
+            )
+            inputs[1].type = INPUT_KEYBOARD
+            inputs[1].union.ki = KEYBDINPUT(
+                0, ord(character), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, None
+            )
+
+            result = user32.SendInput(2, inputs, ctypes.sizeof(INPUT))
+            if result != 2:
+                return self._error(
+                    f"Keyboard input partially completed: {sent} characters sent"
+                )
+
+            sent += 1
+
+        return self._success({
+            "typed": True,
+            "characters": sent,
+        })
+
     async def _terminate_process(
         self,
         request: ToolRequest,
@@ -479,3 +553,4 @@ class WindowsClientTool(Tool):
             success=False,
             error=message,
         )
+

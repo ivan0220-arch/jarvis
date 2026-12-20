@@ -1,4 +1,4 @@
-import platform
+﻿import platform
 from pathlib import Path
 
 import pytest
@@ -820,3 +820,42 @@ async def test_get_active_window_process_unavailable(monkeypatch):
     assert result.output["title"] == "Editor"
     assert result.output["pid"] == 5678
     assert result.output["process_name"] is None
+
+
+
+@pytest.mark.asyncio
+async def test_keyboard_input_requires_approval():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "keyboard_input", "text": "Hello"},
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem is required" in result.error
+
+
+@pytest.mark.asyncio
+async def test_keyboard_input_rejects_empty_text():
+    tool = WindowsClientTool(approval_system=ApprovalSystem())
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "keyboard_input", "text": ""},
+    ))
+
+    assert result.success is False
+    assert "non-empty" in result.error
+
+
+@pytest.mark.asyncio
+async def test_keyboard_input_rejects_long_text():
+    tool = WindowsClientTool(approval_system=ApprovalSystem())
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "keyboard_input", "text": "A" * 1001},
+    ))
+
+    assert result.success is False
+    assert "1000 characters" in result.error
+
