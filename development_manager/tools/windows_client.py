@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import platform
+import subprocess
 from pathlib import Path
 
 import psutil
@@ -33,6 +34,7 @@ class WindowsClientTool(Tool):
             "system_info": self._system_info,
             "processes": self._processes,
             "services": self._services,
+            "launch_app": self._launch_app,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -159,6 +161,41 @@ class WindowsClientTool(Tool):
             "name": name,
             "action": action,
             "success": True,
+        })
+
+    async def _launch_app(self, request: ToolRequest) -> ToolResult:
+        executable = request.arguments.get("executable")
+        arguments = request.arguments.get("arguments", [])
+
+        if not isinstance(executable, str) or not executable.strip():
+            return self._error("A valid 'executable' is required")
+
+        if (
+            not isinstance(arguments, list)
+            or not all(isinstance(arg, str) for arg in arguments)
+        ):
+            return self._error("'arguments' must be a list of strings")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Launch Windows application: {executable}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Application launch was not approved")
+
+        process = subprocess.Popen(
+            [executable, *arguments],
+            shell=False,
+        )
+
+        return self._success({
+            "executable": executable,
+            "pid": process.pid,
+            "launched": True,
         })
 
     async def _terminate_process(

@@ -265,3 +265,76 @@ async def test_service_operation_requires_approval():
 
     assert result.success is False
     assert "ApprovalSystem" in result.error
+
+@pytest.mark.asyncio
+async def test_launch_app_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    calls = []
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeProcess:
+        pid = 1234
+
+    def fake_popen(command, shell):
+        calls.append((command, shell))
+        return FakeProcess()
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.subprocess.Popen",
+        fake_popen,
+    )
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "launch_app",
+            "executable": "notepad.exe",
+            "arguments": ["test.txt"],
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["pid"] == 1234
+    assert calls == [(["notepad.exe", "test.txt"], False)]
+
+
+@pytest.mark.asyncio
+async def test_launch_app_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "launch_app",
+            "executable": "notepad.exe",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_launch_app_requires_approval():
+    tool = WindowsClientTool()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "launch_app",
+            "executable": "notepad.exe",
+        },
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem" in result.error
