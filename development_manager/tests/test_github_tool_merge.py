@@ -8,6 +8,8 @@ from development_manager.integrations.github_tool import GitHubTool
 class FakeGitHubService:
     def __init__(self, checks_passed=True, reviews_passed=True):
         self.merge_called = False
+        self.merge_number = None
+        self.merge_method = None
         self.checks_passed = checks_passed
         self.reviews_passed = reviews_passed
 
@@ -19,6 +21,8 @@ class FakeGitHubService:
 
     def merge_pull_request(self, number, merge_method="squash"):
         self.merge_called = True
+        self.merge_number = number
+        self.merge_method = merge_method
         return {
             "merged": True,
             "message": f"PR #{number} merged",
@@ -43,10 +47,7 @@ async def test_merge_requires_approval():
     result = await tool.run(
         ToolRequest(
             name="github",
-            arguments={
-                "operation": "merge_pull_request",
-                "number": 12,
-            },
+            arguments={"operation": "merge_pull_request", "number": 12},
         )
     )
 
@@ -64,10 +65,7 @@ async def test_merge_rejected_by_approval():
     result = await tool.run(
         ToolRequest(
             name="github",
-            arguments={
-                "operation": "merge_pull_request",
-                "number": 12,
-            },
+            arguments={"operation": "merge_pull_request", "number": 12},
         )
     )
 
@@ -97,6 +95,8 @@ async def test_merge_granted_by_approval():
     assert result.success is True
     assert result.output["merged"] is True
     assert service.merge_called is True
+    assert service.merge_number == 12
+    assert service.merge_method == "squash"
 
 
 @pytest.mark.asyncio
@@ -108,10 +108,7 @@ async def test_merge_blocked_when_ci_fails():
     result = await tool.run(
         ToolRequest(
             name="github",
-            arguments={
-                "operation": "merge_pull_request",
-                "number": 12,
-            },
+            arguments={"operation": "merge_pull_request", "number": 12},
         )
     )
 
@@ -130,10 +127,7 @@ async def test_merge_blocked_when_review_missing():
     result = await tool.run(
         ToolRequest(
             name="github",
-            arguments={
-                "operation": "merge_pull_request",
-                "number": 12,
-            },
+            arguments={"operation": "merge_pull_request", "number": 12},
         )
     )
 
