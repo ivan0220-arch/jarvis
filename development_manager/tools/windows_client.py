@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from pathlib import Path
 
 import psutil
+from PIL import ImageGrab
 
 from development_manager.core.tool import Tool, ToolRequest, ToolResult
 from development_manager.security.approval_system import (
@@ -38,6 +39,7 @@ class WindowsClientTool(Tool):
             "services": self._services,
             "launch_app": self._launch_app,
             "open_url": self._open_url,
+            "take_screenshot": self._take_screenshot,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -236,6 +238,43 @@ class WindowsClientTool(Tool):
         return self._success({
             "url": url,
             "opened": True,
+        })
+
+    async def _take_screenshot(self, request: ToolRequest) -> ToolResult:
+        filename = request.arguments.get("filename", "screenshot.png")
+
+        if not isinstance(filename, str) or not filename.strip():
+            return self._error("A valid 'filename' is required")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Capture Windows screen: {filename}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Screenshot capture was not approved")
+
+        sandbox = Path(
+            "development_manager/storage/screenshots"
+        ).resolve()
+        path = (sandbox / filename).resolve()
+
+        if not path.is_relative_to(sandbox):
+            return self._error("Path is outside the screenshot sandbox")
+
+        sandbox.mkdir(parents=True, exist_ok=True)
+
+        image = ImageGrab.grab()
+        image.save(path)
+
+        return self._success({
+            "path": str(path),
+            "width": image.width,
+            "height": image.height,
+            "captured": True,
         })
 
     async def _terminate_process(

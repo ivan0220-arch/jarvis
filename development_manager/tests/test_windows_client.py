@@ -1,4 +1,5 @@
-﻿import platform
+import platform
+from pathlib import Path
 
 import pytest
 
@@ -435,3 +436,79 @@ async def test_open_url_rejects_invalid_url(windows_tool):
 
     assert result.success is False
     assert "HTTP" in result.error
+
+@pytest.mark.asyncio
+async def test_take_screenshot_approved(monkeypatch, tmp_path):
+    from PIL import Image
+
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeImage:
+        width = 1920
+        height = 1080
+
+        def save(self, path):
+            Path(path).write_bytes(b"fake-image")
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.ImageGrab.grab",
+        lambda: FakeImage(),
+    )
+
+    monkeypatch.chdir(tmp_path)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "take_screenshot",
+            "filename": "test.png",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["width"] == 1920
+    assert result.output["height"] == 1080
+    assert Path(result.output["path"]).is_file()
+
+
+@pytest.mark.asyncio
+async def test_take_screenshot_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "take_screenshot",
+            "filename": "test.png",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_take_screenshot_requires_approval():
+    tool = WindowsClientTool()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "take_screenshot",
+        },
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem" in result.error
+
