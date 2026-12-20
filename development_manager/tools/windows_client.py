@@ -33,6 +33,9 @@ class WindowsClientTool(Tool):
             "system_info": self._system_info,
             "processes": self._processes,
             "services": self._services,
+            "start_service": self._start_service,
+            "stop_service": self._stop_service,
+            "restart_service": self._restart_service,
             "terminate_process": self._terminate_process,
             "list_directory": self._list_directory,
         }
@@ -110,6 +113,52 @@ class WindowsClientTool(Tool):
         return self._success({
             "count": len(services),
             "services": services,
+        })
+
+    async def _start_service(self, request: ToolRequest) -> ToolResult:
+        return await self._manage_service(request, "start")
+
+    async def _stop_service(self, request: ToolRequest) -> ToolResult:
+        return await self._manage_service(request, "stop")
+
+    async def _restart_service(self, request: ToolRequest) -> ToolResult:
+        return await self._manage_service(request, "restart")
+
+    async def _manage_service(
+        self,
+        request: ToolRequest,
+        action: str,
+    ) -> ToolResult:
+        name = request.arguments.get("name")
+
+        if not isinstance(name, str) or not name.strip():
+            return self._error("A valid service 'name' is required")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"{action.capitalize()} Windows service: {name}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Service operation was not approved")
+
+        service = psutil.win_service_get(name)
+
+        if action == "start":
+            service.start()
+        elif action == "stop":
+            service.stop()
+        elif action == "restart":
+            service.stop()
+            service.start()
+
+        return self._success({
+            "name": name,
+            "action": action,
+            "success": True,
         })
 
     async def _terminate_process(

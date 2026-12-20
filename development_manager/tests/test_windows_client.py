@@ -20,12 +20,10 @@ async def test_system_info(windows_tool):
     if platform.system() != "Windows":
         pytest.skip("Windows only")
 
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={"operation": "system_info"},
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "system_info"},
+    ))
 
     assert result.success is True
     assert result.output["system"] == "Windows"
@@ -37,12 +35,10 @@ async def test_processes(windows_tool):
     if platform.system() != "Windows":
         pytest.skip("Windows only")
 
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={"operation": "processes"},
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "processes"},
+    ))
 
     assert result.success is True
     assert result.output["count"] > 0
@@ -53,12 +49,10 @@ async def test_services(windows_tool):
     if platform.system() != "Windows":
         pytest.skip("Windows only")
 
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={"operation": "services"},
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "services"},
+    ))
 
     assert result.success is True
     assert result.output["count"] >= 0
@@ -68,15 +62,13 @@ async def test_services(windows_tool):
 async def test_list_directory(windows_tool, tmp_path):
     (tmp_path / "test.txt").write_text("test", encoding="utf-8")
 
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={
-                "operation": "list_directory",
-                "path": str(tmp_path),
-            },
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "list_directory",
+            "path": str(tmp_path),
+        },
+    ))
 
     assert result.success is True
     assert result.output["count"] == 1
@@ -85,12 +77,10 @@ async def test_list_directory(windows_tool, tmp_path):
 
 @pytest.mark.asyncio
 async def test_list_directory_missing_path(windows_tool):
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={"operation": "list_directory"},
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "list_directory"},
+    ))
 
     assert result.success is False
     assert "path" in result.error.lower()
@@ -98,12 +88,10 @@ async def test_list_directory_missing_path(windows_tool):
 
 @pytest.mark.asyncio
 async def test_unknown_operation(windows_tool):
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={"operation": "unknown"},
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "unknown"},
+    ))
 
     assert result.success is False
 
@@ -112,15 +100,13 @@ async def test_unknown_operation(windows_tool):
 async def test_terminate_requires_approval_system():
     tool = WindowsClientTool()
 
-    result = await tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={
-                "operation": "terminate_process",
-                "pid": 12345,
-            },
-        )
-    )
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "terminate_process",
+            "pid": 12345,
+        },
+    ))
 
     assert result.success is False
     assert "ApprovalSystem" in result.error
@@ -136,15 +122,13 @@ async def test_terminate_rejected_without_termination(monkeypatch):
 
     monkeypatch.setattr(approval, "request", reject_request)
 
-    result = await tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={
-                "operation": "terminate_process",
-                "pid": 12345,
-            },
-        )
-    )
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "terminate_process",
+            "pid": 12345,
+        },
+    ))
 
     assert result.success is False
     assert "not approved" in result.error.lower()
@@ -152,15 +136,132 @@ async def test_terminate_rejected_without_termination(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_terminate_invalid_pid(windows_tool):
-    result = await windows_tool.run(
-        ToolRequest(
-            name="windows_client",
-            arguments={
-                "operation": "terminate_process",
-                "pid": -1,
-            },
-        )
-    )
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "terminate_process",
+            "pid": -1,
+        },
+    ))
 
     assert result.success is False
     assert "pid" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_service_start_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    calls = []
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeService:
+        def start(self):
+            calls.append("start")
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.psutil.win_service_get",
+        lambda name: FakeService(),
+    )
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "start_service", "name": "TestService"},
+    ))
+
+    assert result.success is True
+    assert calls == ["start"]
+
+
+@pytest.mark.asyncio
+async def test_service_stop_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    calls = []
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeService:
+        def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.psutil.win_service_get",
+        lambda name: FakeService(),
+    )
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "stop_service", "name": "TestService"},
+    ))
+
+    assert result.success is True
+    assert calls == ["stop"]
+
+
+@pytest.mark.asyncio
+async def test_service_restart_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    calls = []
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeService:
+        def stop(self):
+            calls.append("stop")
+
+        def start(self):
+            calls.append("start")
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.psutil.win_service_get",
+        lambda name: FakeService(),
+    )
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "restart_service", "name": "TestService"},
+    ))
+
+    assert result.success is True
+    assert calls == ["stop", "start"]
+
+
+@pytest.mark.asyncio
+async def test_service_operation_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "stop_service", "name": "TestService"},
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_service_operation_requires_approval():
+    tool = WindowsClientTool()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "start_service", "name": "TestService"},
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem" in result.error
