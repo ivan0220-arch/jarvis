@@ -42,6 +42,7 @@ class WindowsClientTool(Tool):
             "take_screenshot": self._take_screenshot,
             "get_clipboard": self._get_clipboard,
             "set_clipboard": self._set_clipboard,
+            "lock_screen": self._lock_screen,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -353,6 +354,29 @@ class WindowsClientTool(Tool):
         return self._success({
             "written": True,
             "length": len(text),
+        })
+
+    async def _lock_screen(self, request: ToolRequest) -> ToolResult:
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason="Lock Windows workstation",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Screen lock was not approved")
+
+        import ctypes
+
+        result = ctypes.windll.user32.LockWorkStation()
+
+        if not result:
+            return self._error("Failed to lock Windows workstation")
+
+        return self._success({
+            "locked": True,
         })
 
     async def _terminate_process(
