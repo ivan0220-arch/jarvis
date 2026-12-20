@@ -962,3 +962,70 @@ async def test_mouse_control_moves_cursor(monkeypatch):
     assert result.output["action"] == "move"
     assert result.output["success"] is True
 
+
+
+
+@pytest.mark.asyncio
+async def test_monitor_info_returns_display_details(monkeypatch):
+    import sys
+    import types
+
+    fake_api = types.ModuleType("win32api")
+    fake_api.EnumDisplayMonitors = lambda: [("monitor-1", None, None, None)]
+
+    def get_monitor_info(handle):
+        assert handle == "monitor-1"
+        return {
+            "Device": r"\\.\DISPLAY1",
+            "Flags": 1,
+            "Monitor": (0, 0, 1920, 1080),
+            "Work": (0, 0, 1920, 1040),
+        }
+
+    fake_api.GetMonitorInfo = get_monitor_info
+
+    fake_con = types.ModuleType("win32con")
+    fake_con.MONITORINFOF_PRIMARY = 1
+
+    monkeypatch.setitem(sys.modules, "win32api", fake_api)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+
+    result = await WindowsClientTool().run(
+        ToolRequest(
+            name="windows_client",
+            arguments={"operation": "monitor_info"},
+        )
+    )
+
+    assert result.success is True
+    assert result.output["count"] == 1
+    assert result.output["monitors"][0]["device"] == r"\\.\DISPLAY1"
+    assert result.output["monitors"][0]["is_primary"] is True
+    assert result.output["monitors"][0]["width"] == 1920
+    assert result.output["monitors"][0]["height"] == 1080
+    assert result.output["monitors"][0]["work_area"]["height"] == 1040
+
+
+@pytest.mark.asyncio
+async def test_monitor_info_without_monitors(monkeypatch):
+    import sys
+    import types
+
+    fake_api = types.ModuleType("win32api")
+    fake_api.EnumDisplayMonitors = lambda: []
+
+    fake_con = types.ModuleType("win32con")
+    fake_con.MONITORINFOF_PRIMARY = 1
+
+    monkeypatch.setitem(sys.modules, "win32api", fake_api)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "monitor_info"},
+    ))
+
+    assert result.success is True
+    assert result.output["count"] == 0
+    assert result.output["monitors"] == []
+

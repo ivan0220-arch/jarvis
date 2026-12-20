@@ -17,7 +17,7 @@ from development_manager.security.approval_system import (
 
 
 class WindowsClientTool(Tool):
-    """Р‘РµР·РѕРїР°СЃРЅРѕРµ СѓРїСЂР°РІР»РµРЅРёРµ Р»РѕРєР°Р»СЊРЅС‹Рј Windows-РєРѕРјРїСЊСЋС‚РµСЂРѕРј."""
+    """Р вЂР ВµР В·Р С•Р С—Р В°РЎРѓР Р…Р С•Р Вµ РЎС“Р С—РЎР‚Р В°Р Р†Р В»Р ВµР Р…Р С‘Р Вµ Р В»Р С•Р С”Р В°Р В»РЎРЉР Р…РЎвЂ№Р С Windows-Р С”Р С•Р СР С—РЎРЉРЎР‹РЎвЂљР ВµРЎР‚Р С•Р С."""
 
     name = "windows_client"
 
@@ -46,6 +46,7 @@ class WindowsClientTool(Tool):
             "get_active_window": self._get_active_window,
             "keyboard_input": self._keyboard_input,
             "mouse_control": self._mouse_control,
+            "monitor_info": self._monitor_info,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -562,6 +563,40 @@ class WindowsClientTool(Tool):
             "success": True,
         })
 
+
+    async def _monitor_info(self, request: ToolRequest) -> ToolResult:
+        import win32api
+        import win32con
+
+        monitors = []
+
+        for handle in win32api.EnumDisplayMonitors():
+            info = win32api.GetMonitorInfo(handle[0])
+            left, top, right, bottom = info["Monitor"]
+            work_left, work_top, work_right, work_bottom = info["Work"]
+
+            monitors.append({
+                "device": info["Device"],
+                "is_primary": bool(
+                    info["Flags"] & win32con.MONITORINFOF_PRIMARY
+                ),
+                "x": left,
+                "y": top,
+                "width": right - left,
+                "height": bottom - top,
+                "work_area": {
+                    "x": work_left,
+                    "y": work_top,
+                    "width": work_right - work_left,
+                    "height": work_bottom - work_top,
+                },
+            })
+
+        return self._success({
+            "count": len(monitors),
+            "monitors": monitors,
+        })
+
     async def _terminate_process(
         self,
         request: ToolRequest,
@@ -632,5 +667,6 @@ class WindowsClientTool(Tool):
             success=False,
             error=message,
         )
+
 
 
