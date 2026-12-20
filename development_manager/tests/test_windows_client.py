@@ -572,3 +572,79 @@ async def test_get_clipboard_requires_approval():
 
     assert result.success is False
     assert "ApprovalSystem" in result.error
+
+
+@pytest.mark.asyncio
+async def test_set_clipboard_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeResult:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    captured = {}
+
+    def fake_run(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeResult()
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.subprocess.run",
+        fake_run,
+    )
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "set_clipboard",
+            "text": "test clipboard",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["written"] is True
+    assert captured["input"] == "test clipboard"
+
+
+@pytest.mark.asyncio
+async def test_set_clipboard_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "set_clipboard",
+            "text": "test",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_set_clipboard_requires_approval():
+    tool = WindowsClientTool()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "set_clipboard",
+            "text": "test",
+        },
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem" in result.error

@@ -41,6 +41,7 @@ class WindowsClientTool(Tool):
             "open_url": self._open_url,
             "take_screenshot": self._take_screenshot,
             "get_clipboard": self._get_clipboard,
+            "set_clipboard": self._set_clipboard,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -314,6 +315,44 @@ class WindowsClientTool(Tool):
         return self._success({
             "text": result.stdout,
             "read": True,
+        })
+
+    async def _set_clipboard(self, request: ToolRequest) -> ToolResult:
+        text = request.arguments.get("text")
+
+        if not isinstance(text, str):
+            return self._error("A valid 'text' string is required")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason="Write text to Windows clipboard",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Clipboard write was not approved")
+
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "$input | Set-Clipboard"],
+            input=text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            shell=False,
+        )
+
+        if result.returncode != 0:
+            return self._error(
+                result.stderr.strip() or "Failed to write clipboard"
+            )
+
+        return self._success({
+            "written": True,
+            "length": len(text),
         })
 
     async def _terminate_process(
