@@ -12,6 +12,7 @@ from development_manager.tools.deterministic import (
 from development_manager.tools.llm_tool import LLMTool
 from development_manager.tools.time_tool import TimeTool
 from development_manager.tools.scheduler_tool import SchedulerTool
+from development_manager.tools.windows_client import WindowsClientTool
 from development_manager.version_control import register_git_tool
 from development_manager.integrations import register_github_tool
 
@@ -23,6 +24,7 @@ __all__ = [
     "TimeTool",
     "SchedulerTool",
     "LLMTool",
+    "WindowsClientTool",
     "register_all_tools",
 ]
 
@@ -34,10 +36,13 @@ def register_all_tools(
     approval_system: ApprovalSystem | None = None,
     github_enabled: bool = False,
 ) -> None:
-    """Register standard tools and optionally Git and GitHub integrations."""
+    """Register standard tools and optional Git/GitHub integrations."""
     _register_deterministic_tools(registry)
     registry.register(TimeTool())
     registry.register(SchedulerTool())
+    registry.register(
+        WindowsClientTool(approval_system=approval_system)
+    )
 
     if repo_path is not None:
         register_git_tool(

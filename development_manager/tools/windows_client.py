@@ -1,0 +1,184 @@
+﻿from __future__ import annotations
+
+import platform
+from pathlib import Path
+
+import psutil
+
+from development_manager.core.tool import Tool, ToolRequest, ToolResult
+from development_manager.security.approval_system import (
+    ApprovalDecision,
+    ApprovalSystem,
+)
+
+
+class WindowsClientTool(Tool):
+    """Безопасное управление локальным Windows-компьютером."""
+
+    name = "windows_client"
+
+    def __init__(
+        self,
+        approval_system: ApprovalSystem | None = None,
+    ) -> None:
+        self.approval_system = approval_system
+
+    async def run(self, request: ToolRequest) -> ToolResult:
+        operation = request.arguments.get("operation")
+
+        if platform.system() != "Windows":
+            return self._error("Windows client is available only on Windows")
+
+        handlers = {
+            "system_info": self._system_info,
+            "processes": self._processes,
+            "services": self._services,
+            "terminate_process": self._terminate_process,
+            "list_directory": self._list_directory,
+        }
+
+        handler = handlers.get(operation)
+        if handler is None:
+            return self._error(f"Unknown operation: {operation}")
+
+        try:
+            return await handler(request)
+        except (psutil.Error, OSError, ValueError) as exc:
+            return self._error(str(exc))
+
+    async def _system_info(self, request: ToolRequest) -> ToolResult:
+        memory = psutil.virtual_memory()
+        disk = psutil.disk_usage(Path.cwd().anchor or "C:\\")
+
+        return self._success({
+            "computer": platform.node(),
+            "system": platform.system(),
+            "release": platform.release(),
+            "version": platform.version(),
+            "architecture": platform.machine(),
+            "processor": platform.processor(),
+            "cpu_count": psutil.cpu_count(),
+            "cpu_percent": psutil.cpu_percent(interval=0.2),
+            "memory_total": memory.total,
+            "memory_available": memory.available,
+            "memory_percent": memory.percent,
+            "disk_total": disk.total,
+            "disk_free": disk.free,
+            "disk_percent": disk.percent,
+        })
+
+    async def _processes(self, request: ToolRequest) -> ToolResult:
+        processes = []
+
+        for process in psutil.process_iter(
+            ["pid", "name", "username", "status", "memory_info"]
+        ):
+            try:
+                info = process.info
+                memory = info.get("memory_info")
+
+                processes.append({
+                    "pid": info["pid"],
+                    "name": info["name"],
+                    "username": info["username"],
+                    "status": info["status"],
+                    "memory": memory.rss if memory else None,
+                })
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+
+        return self._success({
+            "count": len(processes),
+            "processes": processes,
+        })
+
+    async def _services(self, request: ToolRequest) -> ToolResult:
+        services = []
+
+        for service in psutil.win_service_iter():
+            try:
+                info = service.as_dict()
+                services.append({
+                    "name": info.get("name"),
+                    "display_name": info.get("display_name"),
+                    "status": info.get("status"),
+                    "start_type": info.get("start_type"),
+                })
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+
+        return self._success({
+            "count": len(services),
+            "services": services,
+        })
+
+    async def _terminate_process(
+        self,
+        request: ToolRequest,
+    ) -> ToolResult:
+        pid = request.arguments.get("pid")
+
+        if not isinstance(pid, int) or pid <= 0:
+            return self._error("A valid positive integer 'pid' is required")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Terminate Windows process PID {pid}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Process termination was not approved")
+
+        process = psutil.Process(pid)
+        process.terminate()
+
+        return self._success({
+            "pid": pid,
+            "terminated": True,
+        })
+
+    async def _list_directory(
+        self,
+        request: ToolRequest,
+    ) -> ToolResult:
+        raw_path = request.arguments.get("path")
+
+        if not raw_path:
+            return self._error("Argument 'path' is required")
+
+        path = Path(raw_path).expanduser().resolve()
+
+        if not path.is_dir():
+            return self._error(f"Directory not found: {path}")
+
+        entries = [
+            {
+                "name": item.name,
+                "is_directory": item.is_dir(),
+                "is_file": item.is_file(),
+            }
+            for item in path.iterdir()
+        ]
+
+        return self._success({
+            "path": str(path),
+            "count": len(entries),
+            "entries": entries,
+        })
+
+    def _success(self, output: dict) -> ToolResult:
+        return ToolResult(
+            tool=self.name,
+            success=True,
+            output=output,
+        )
+
+    def _error(self, message: str) -> ToolResult:
+        return ToolResult(
+            tool=self.name,
+            success=False,
+            error=message,
+        )
