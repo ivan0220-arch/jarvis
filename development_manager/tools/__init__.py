@@ -13,6 +13,7 @@ from development_manager.tools.llm_tool import LLMTool
 from development_manager.tools.time_tool import TimeTool
 from development_manager.tools.scheduler_tool import SchedulerTool
 from development_manager.tools.windows_client import WindowsClientTool
+from development_manager.tools.vision import VisionTool, WebcamCaptureTool
 from development_manager.version_control import register_git_tool
 from development_manager.integrations import register_github_tool
 
@@ -25,6 +26,8 @@ __all__ = [
     "SchedulerTool",
     "LLMTool",
     "WindowsClientTool",
+    "VisionTool",
+    "WebcamCaptureTool",
     "register_all_tools",
 ]
 
@@ -40,9 +43,9 @@ def register_all_tools(
     _register_deterministic_tools(registry)
     registry.register(TimeTool())
     registry.register(SchedulerTool())
-    registry.register(
-        WindowsClientTool(approval_system=approval_system)
-    )
+    registry.register(WindowsClientTool(approval_system=approval_system))
+    registry.register(VisionTool())
+    registry.register(WebcamCaptureTool())
 
     if repo_path is not None:
         register_git_tool(
