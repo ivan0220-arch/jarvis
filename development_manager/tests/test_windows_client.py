@@ -338,3 +338,100 @@ async def test_launch_app_requires_approval():
 
     assert result.success is False
     assert "ApprovalSystem" in result.error
+
+@pytest.mark.asyncio
+async def test_open_url_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    calls = []
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    def fake_open(url):
+        calls.append(url)
+        return True
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.webbrowser.open",
+        fake_open,
+    )
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "open_url",
+            "url": "https://example.com",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["opened"] is True
+    assert calls == ["https://example.com"]
+
+
+@pytest.mark.asyncio
+async def test_open_url_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "open_url",
+            "url": "https://example.com",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_open_url_requires_approval():
+    tool = WindowsClientTool()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "open_url",
+            "url": "https://example.com",
+        },
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem" in result.error
+
+
+@pytest.mark.asyncio
+async def test_open_url_rejects_invalid_scheme(windows_tool):
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "open_url",
+            "url": "file:///C:/Windows/win.ini",
+        },
+    ))
+
+    assert result.success is False
+    assert "HTTP" in result.error
+
+
+@pytest.mark.asyncio
+async def test_open_url_rejects_invalid_url(windows_tool):
+    result = await windows_tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "open_url",
+            "url": "not-a-url",
+        },
+    ))
+
+    assert result.success is False
+    assert "HTTP" in result.error

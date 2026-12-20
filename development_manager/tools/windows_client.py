@@ -2,6 +2,8 @@
 
 import platform
 import subprocess
+import webbrowser
+from urllib.parse import urlparse
 from pathlib import Path
 
 import psutil
@@ -35,6 +37,7 @@ class WindowsClientTool(Tool):
             "processes": self._processes,
             "services": self._services,
             "launch_app": self._launch_app,
+            "open_url": self._open_url,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -196,6 +199,43 @@ class WindowsClientTool(Tool):
             "executable": executable,
             "pid": process.pid,
             "launched": True,
+        })
+
+    async def _open_url(self, request: ToolRequest) -> ToolResult:
+        url = request.arguments.get("url")
+
+        if not isinstance(url, str) or not url.strip():
+            return self._error("A valid 'url' is required")
+
+        parsed = urlparse(url)
+
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return self._error("Only valid HTTP and HTTPS URLs are allowed")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Open URL in Windows browser: {url}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("URL opening was not approved")
+
+        opened = webbrowser.open(url)
+
+        if not opened:
+            return self._error("Failed to open URL")
+
+        return self._success({
+            "url": url,
+            "opened": True,
         })
 
     async def _terminate_process(
