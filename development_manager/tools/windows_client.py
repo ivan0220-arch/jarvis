@@ -17,7 +17,7 @@ from development_manager.security.approval_system import (
 
 
 class WindowsClientTool(Tool):
-    """Безопасное управление локальным Windows-компьютером."""
+    """Р‘РµР·РѕРїР°СЃРЅРѕРµ СѓРїСЂР°РІР»РµРЅРёРµ Р»РѕРєР°Р»СЊРЅС‹Рј Windows-РєРѕРјРїСЊСЋС‚РµСЂРѕРј."""
 
     name = "windows_client"
 
@@ -45,6 +45,7 @@ class WindowsClientTool(Tool):
             "lock_screen": self._lock_screen,
             "get_active_window": self._get_active_window,
             "keyboard_input": self._keyboard_input,
+            "mouse_control": self._mouse_control,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -483,6 +484,84 @@ class WindowsClientTool(Tool):
             "characters": sent,
         })
 
+
+    async def _mouse_control(self, request: ToolRequest) -> ToolResult:
+        action = request.arguments.get("action")
+        x = request.arguments.get("x")
+        y = request.arguments.get("y")
+
+        if action not in ("move", "click", "scroll"):
+            return self._error("Action must be move, click, or scroll")
+
+        if action in ("move", "click"):
+            if (
+                not isinstance(x, int)
+                or isinstance(x, bool)
+                or not isinstance(y, int)
+                or isinstance(y, bool)
+                or x < 0
+                or y < 0
+            ):
+                return self._error("Valid non-negative integer x and y are required")
+
+        button = request.arguments.get("button", "left")
+        if action == "click" and button not in ("left", "right", "middle"):
+            return self._error("Button must be left, right, or middle")
+
+        amount = request.arguments.get("amount", 0)
+        if action == "scroll" and (
+            not isinstance(amount, int)
+            or isinstance(amount, bool)
+            or amount == 0
+            or abs(amount) > 10
+        ):
+            return self._error("Scroll amount must be an integer from -10 to 10, excluding 0")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Windows mouse action: {action}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Mouse control was not approved")
+
+        import ctypes
+
+        user32 = ctypes.windll.user32
+
+        if action == "move":
+            success = user32.SetCursorPos(x, y)
+            if not success:
+                return self._error("Failed to move mouse cursor")
+
+        elif action == "click":
+            if not user32.SetCursorPos(x, y):
+                return self._error("Failed to move mouse cursor")
+
+            flags = {
+                "left": (0x0002, 0x0004),
+                "right": (0x0008, 0x0010),
+                "middle": (0x0020, 0x0040),
+            }
+            down, up = flags[button]
+            user32.mouse_event(down, 0, 0, 0, 0)
+            user32.mouse_event(up, 0, 0, 0, 0)
+
+        else:
+            user32.mouse_event(0x0800, 0, 0, amount * 120, 0)
+
+        return self._success({
+            "action": action,
+            "x": x if action != "scroll" else None,
+            "y": y if action != "scroll" else None,
+            "button": button if action == "click" else None,
+            "amount": amount if action == "scroll" else None,
+            "success": True,
+        })
+
     async def _terminate_process(
         self,
         request: ToolRequest,
@@ -553,4 +632,5 @@ class WindowsClientTool(Tool):
             success=False,
             error=message,
         )
+
 

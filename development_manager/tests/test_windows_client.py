@@ -859,3 +859,106 @@ async def test_keyboard_input_rejects_long_text():
     assert result.success is False
     assert "1000 characters" in result.error
 
+
+
+
+@pytest.mark.asyncio
+async def test_mouse_control_requires_approval():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "mouse_control", "action": "move", "x": 100, "y": 200},
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem is required" in result.error
+
+
+@pytest.mark.asyncio
+async def test_mouse_control_rejects_invalid_action():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "mouse_control", "action": "drag"},
+    ))
+
+    assert result.success is False
+    assert "Action must be" in result.error
+
+
+@pytest.mark.asyncio
+async def test_mouse_control_rejects_invalid_coordinates():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "mouse_control", "action": "move", "x": -1, "y": 20},
+    ))
+
+    assert result.success is False
+    assert "x and y" in result.error
+
+
+@pytest.mark.asyncio
+async def test_mouse_control_rejects_invalid_button():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "mouse_control",
+            "action": "click",
+            "x": 10,
+            "y": 20,
+            "button": "extra",
+        },
+    ))
+
+    assert result.success is False
+    assert "Button must be" in result.error
+
+
+@pytest.mark.asyncio
+async def test_mouse_control_rejects_invalid_scroll_amount():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "mouse_control",
+            "action": "scroll",
+            "amount": 100,
+        },
+    ))
+
+    assert result.success is False
+    assert "Scroll amount" in result.error
+
+
+@pytest.mark.asyncio
+async def test_mouse_control_moves_cursor(monkeypatch):
+    import ctypes
+
+    approval = ApprovalSystem()
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    class FakeUser32:
+        def SetCursorPos(self, x, y):
+            assert (x, y) == (100, 200)
+            return 1
+
+    class FakeWindll:
+        user32 = FakeUser32()
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(ctypes, "windll", FakeWindll(), raising=False)
+
+    tool = WindowsClientTool(approval_system=approval)
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "mouse_control",
+            "action": "move",
+            "x": 100,
+            "y": 200,
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["action"] == "move"
+    assert result.output["success"] is True
+
