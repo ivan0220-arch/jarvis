@@ -1,4 +1,4 @@
-﻿import os
+import os
 import psutil
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -504,6 +504,48 @@ async def run_command(payload: CommandRequest):
     except Exception as exc:
         return {"success": False, "error": str(exc)}
 
+
+# ============================================================
+# Dashboard views: logs + settings summary
+# ============================================================
+
+@app.get("/api/logs")
+async def get_logs(lines: int = 200):
+    """Last N lines from logs/jarvis.log (masked secrets)."""
+    from development_manager.core.secret_masker import mask_secrets
+    if lines < 1:
+        lines = 1
+    if lines > 1000:
+        lines = 1000
+    log_file = Path("logs") / "jarvis.log"
+    if not log_file.is_file():
+        return {"logs": [], "count": 0, "path": str(log_file)}
+    try:
+        content = log_file.read_text(encoding="utf-8", errors="replace")
+        last = content.splitlines()[-lines:]
+        return {
+            "logs": [mask_secrets(line) for line in last],
+            "count": len(last),
+            "path": str(log_file),
+        }
+    except Exception as e:
+        return {"logs": [], "count": 0, "error": str(e)}
+
+
+@app.get("/api/settings/summary")
+async def get_settings_summary():
+    """Masked settings summary (no secrets)."""
+    return {
+        "app_name": "J.A.R.V.I.S.",
+        "version": "0.1.0",
+        "environment": os.getenv("JARVIS_ENV", "development"),
+        "auth_enabled": not is_auth_disabled(),
+        "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN")),
+        "deepseek_configured": bool(os.getenv("DEEPSEEK_API_KEY")),
+        "github_configured": bool(os.getenv("GITHUB_TOKEN")),
+        "daily_budget_usd": os.getenv("JARVIS_DAILY_LLM_BUDGET_USD", "5.0"),
+        "tools_count": len(tools.names()),
+    }
 
 if __name__ == "__main__":
     import uvicorn

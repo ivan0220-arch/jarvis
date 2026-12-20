@@ -6,110 +6,59 @@
 <title>J.A.R.V.I.S. Control Panel</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
-  :root {
-    --bg: #030a14;
-    --panel: rgba(9, 22, 40, 0.72);
-    --border: rgba(56, 189, 248, 0.22);
-  }
+  :root { --bg: #030a14; --panel: rgba(9, 22, 40, 0.72); --border: rgba(56, 189, 248, 0.22); }
   * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: #e2e8f0;
-    font-family: 'Segoe UI', Tahoma, sans-serif;
-    overflow-x: hidden;
-  }
-  .app-bg {
-    position: fixed; inset: 0; z-index: 0;
-    background:
-      radial-gradient(circle at 75% 18%, rgba(37, 99, 235, .35), transparent 42%),
-      radial-gradient(circle at 20% 80%, rgba(14, 165, 233, .18), transparent 45%),
-      linear-gradient(135deg, #020610 0%, #061326 55%, #020610 100%);
-  }
-  .glass {
-    background: rgba(9, 22, 40, 0.92);
-    border: 1px solid var(--border);
-    box-shadow: 0 0 24px rgba(14, 165, 233, .08);
-  }
+  body { margin: 0; background: var(--bg); color: #e2e8f0; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }
+  .app-bg { position: fixed; inset: 0; z-index: 0; background: radial-gradient(circle at 75% 18%, rgba(37, 99, 235, .35), transparent 42%), radial-gradient(circle at 20% 80%, rgba(14, 165, 233, .18), transparent 45%), linear-gradient(135deg, #020610 0%, #061326 55%, #020610 100%); }
+  .app-bg::after { content: ""; position: absolute; inset: 0; background-image: url('bg.jpg'); background-size: cover; background-position: center; opacity: .28; mix-blend-mode: screen; }
+  .glass { background: rgba(9, 22, 40, 0.92); border: 1px solid var(--border); box-shadow: 0 0 24px rgba(14, 165, 233, .08); }
   .glow-cyan { box-shadow: 0 0 18px rgba(56, 189, 248, .35); }
-  .sidebar-item {
-    display: flex; align-items: center; gap: 12px;
-    padding: 10px 14px; border-radius: 12px;
-    color: #94a3b8; font-size: 14px; cursor: pointer;
-    transition: .2s;
-  }
+  .sidebar-item { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; color: #94a3b8; font-size: 14px; cursor: pointer; transition: .2s; }
   .sidebar-item:hover { background: rgba(56, 189, 248, .08); color: #e2e8f0; }
-  .sidebar-item.active {
-    background: linear-gradient(90deg, rgba(37,99,235,.85), rgba(56,189,248,.35));
-    color: #fff; box-shadow: 0 0 18px rgba(56,189,248,.35);
-  }
+  .sidebar-item.active { background: linear-gradient(90deg, rgba(37,99,235,.85), rgba(56,189,248,.35)); color: #fff; box-shadow: 0 0 18px rgba(56,189,248,.35); }
   .metric-card { position: relative; overflow: hidden; border-radius: 16px; padding: 16px; }
   .metric-card canvas { width: 100%; height: 42px; display: block; margin-top: 8px; }
-  .badge-ready {
-    background: rgba(34,197,94,.15); color: #4ade80;
-    border: 1px solid rgba(34,197,94,.35);
-    font-size: 11px; padding: 2px 8px; border-radius: 999px;
-  }
+  .badge-ready { background: rgba(34,197,94,.15); color: #4ade80; border: 1px solid rgba(34,197,94,.35); font-size: 11px; padding: 2px 8px; border-radius: 999px; }
   .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #1e3a5f transparent; }
   .scroll::-webkit-scrollbar { width: 6px; }
   .scroll::-webkit-scrollbar-thumb { background: #1e3a5f; border-radius: 6px; }
-  .cmd-input {
-    background: rgba(3, 12, 24, .85);
-    border: 1px solid rgba(56,189,248,.25);
-    outline: none;
-  }
+  .cmd-input { background: rgba(3, 12, 24, .85); border: 1px solid rgba(56,189,248,.25); outline: none; }
   .cmd-input:focus { border-color: #38bdf8; box-shadow: 0 0 18px rgba(56,189,248,.25); }
   .toast { animation: slideIn .3s ease; }
-  @keyframes slideIn {
-    from { transform: translateX(40px); opacity: 0; }
-    to { transform: translateX(0); opacity: 1; }
-  }
+  @keyframes slideIn { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 </style>
 </head>
 <body>
 <div class="app-bg"></div>
 
 <div class="relative z-10 flex h-screen">
-
   <aside class="w-64 shrink-0 p-4 flex flex-col gap-4 border-r border-sky-500/15 bg-black/40">
     <div class="flex flex-col items-center pt-2 pb-4">
-      <div class="w-20 h-20 rounded-full border-2 border-sky-400/60 flex items-center justify-center glow-cyan bg-sky-500/10">
-        <span class="text-3xl">⚛️</span>
-      </div>
+      <div class="w-20 h-20 rounded-full border-2 border-sky-400/60 flex items-center justify-center glow-cyan bg-sky-500/10"><span class="text-3xl">⚛️</span></div>
       <h1 class="mt-3 text-2xl font-extrabold tracking-wider text-sky-400">J.A.R.V.I.S.</h1>
       <p class="text-xs text-slate-400">Control Panel</p>
     </div>
-
     <nav class="flex flex-col gap-1 scroll flex-1">
       <div class="sidebar-item active" data-tab="dashboard">🏠 Панель</div>
       <div class="sidebar-item" data-tab="chat">💬 ИИ-чат</div>
       <div class="sidebar-item" data-tab="agents">👥 Агенты</div>
       <div class="sidebar-item" data-tab="tasks">✅ Задачи</div>
-      <div class="sidebar-item" data-tab="dev">⚙️ Менеджер разработки</div>
       <div class="sidebar-item" data-tab="voice">🎙️ Голос</div>
       <div class="sidebar-item" data-tab="resources">📊 Ресурсы</div>
       <div class="sidebar-item" data-tab="logs">📜 Журналы</div>
       <div class="sidebar-item" data-tab="settings">⚙️ Настройки</div>
     </nav>
-
     <div class="glass rounded-xl p-3 flex items-center gap-3">
       <div class="w-9 h-9 rounded-full bg-sky-500/20 flex items-center justify-center">👤</div>
-      <div class="flex-1">
-        <p class="text-sm font-semibold">Администратор</p>
-        <p class="text-xs text-emerald-400">● В сети</p>
-      </div>
+      <div class="flex-1"><p class="text-sm font-semibold">Администратор</p><p class="text-xs text-emerald-400">● В сети</p></div>
       <button onclick="logout()" title="Выйти" class="text-slate-400 hover:text-red-400">⏻</button>
     </div>
   </aside>
 
   <main class="flex-1 flex flex-col min-w-0">
-
     <header class="h-14 px-6 flex items-center justify-between border-b border-sky-500/15 bg-black/50">
       <div class="flex items-center gap-4 text-sm">
-        <span class="flex items-center gap-2 text-emerald-400">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          Система онлайн
-        </span>
+        <span class="flex items-center gap-2 text-emerald-400"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>Система онлайн</span>
         <span class="text-slate-500">|</span>
         <span id="clock" class="font-mono text-slate-300">--:--:--</span>
         <span id="ws-status" class="ml-4 text-xs text-slate-500">🟡 WS...</span>
@@ -123,96 +72,96 @@
 
     <div class="flex-1 scroll p-6 pb-24 space-y-6">
 
-      <section class="glass rounded-2xl p-6 flex items-center justify-between relative overflow-hidden">
-        <div>
-          <h2 class="text-3xl font-bold">Добро пожаловать, <span class="text-sky-400">Иван</span>!</h2>
-          <p class="text-slate-400 mt-1">J.A.R.V.I.S. готов к работе</p>
+      <!-- ==================== DASHBOARD ==================== -->
+      <section id="view-dashboard" class="view space-y-6">
+        <div class="glass rounded-2xl p-6 flex items-center justify-between relative overflow-hidden">
+          <div><h2 class="text-3xl font-bold">Добро пожаловать, <span class="text-sky-400">Иван</span>!</h2><p class="text-slate-400 mt-1">J.A.R.V.I.S. готов к работе</p></div>
+          <div class="text-6xl opacity-30">🤖</div>
         </div>
-        <div class="text-6xl opacity-30">🤖</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="metric-card glass border-sky-500/30"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center text-sky-400">🧠</div><div><p class="text-xs text-slate-400">Процессор</p><p id="m-cpu" class="text-2xl font-bold">—</p></div></div><canvas id="spark-cpu"></canvas></div>
+          <div class="metric-card glass border-emerald-500/30"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">💾</div><div><p class="text-xs text-slate-400">Память</p><p id="m-ram" class="text-2xl font-bold">—</p></div></div><canvas id="spark-ram"></canvas></div>
+          <div class="metric-card glass border-purple-500/30"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">🎮</div><div><p class="text-xs text-slate-400">Видеокарта</p><p id="m-gpu" class="text-2xl font-bold">—</p></div></div><canvas id="spark-gpu"></canvas></div>
+          <div class="metric-card glass border-orange-500/30"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-orange-500/15 flex items-center justify-center text-orange-400">💽</div><div><p class="text-xs text-slate-400">Диск</p><p id="m-disk" class="text-2xl font-bold">—</p></div></div><canvas id="spark-disk"></canvas></div>
+        </div>
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div class="glass rounded-2xl p-5"><h3 class="font-semibold mb-3">Активные агенты (<span id="agents-count">0</span>)</h3><div id="agents-list" class="space-y-3 text-sm"><p class="text-slate-500">Загрузка...</p></div></div>
+          <div class="glass rounded-2xl p-5"><h3 class="font-semibold mb-3">Текущие задачи (<span id="tasks-count">0</span>)</h3><div id="tasks-list" class="space-y-3 text-sm max-h-64 scroll"><p class="text-slate-500">Загрузка...</p></div></div>
+          <div class="glass rounded-2xl p-5"><h3 class="font-semibold mb-3">Системный журнал</h3><div id="logs-list" class="space-y-2 text-xs max-h-64 scroll"><p class="text-slate-500">Загрузка...</p></div></div>
+        </div>
+        <div class="glass rounded-2xl p-5 border-yellow-500/30 hidden" id="approval-section"><h3 class="font-semibold mb-3 text-yellow-400">🔔 Ожидают подтверждения</h3><div id="approvals-list" class="space-y-3"></div></div>
+        <div class="glass rounded-2xl p-5 border-cyan-500/30"><h3 class="font-semibold mb-3 text-cyan-400">📊 Расход токенов (7 дней)</h3><div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm"><div>Стоимость: <span id="usage-cost" class="font-mono text-cyan-300">—</span></div><div>Вход: <span id="usage-tin" class="font-mono">—</span></div><div>Выход: <span id="usage-tout" class="font-mono">—</span></div></div></div>
       </section>
 
-      <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div class="metric-card glass border-sky-500/30">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center text-sky-400">🧠</div>
-            <div>
-              <p class="text-xs text-slate-400">Процессор</p>
-              <p id="m-cpu" class="text-2xl font-bold">—</p>
-            </div>
-          </div>
-          <canvas id="spark-cpu"></canvas>
-        </div>
-
-        <div class="metric-card glass border-emerald-500/30">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">💾</div>
-            <div>
-              <p class="text-xs text-slate-400">Память</p>
-              <p id="m-ram" class="text-2xl font-bold">—</p>
-            </div>
-          </div>
-          <canvas id="spark-ram"></canvas>
-        </div>
-
-        <div class="metric-card glass border-purple-500/30">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">🎮</div>
-            <div>
-              <p class="text-xs text-slate-400">Видеокарта</p>
-              <p id="m-gpu" class="text-2xl font-bold">—</p>
-            </div>
-          </div>
-          <canvas id="spark-gpu"></canvas>
-        </div>
-
-        <div class="metric-card glass border-orange-500/30">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-orange-500/15 flex items-center justify-center text-orange-400">💽</div>
-            <div>
-              <p class="text-xs text-slate-400">Диск</p>
-              <p id="m-disk" class="text-2xl font-bold">—</p>
-            </div>
-          </div>
-          <canvas id="spark-disk"></canvas>
-        </div>
-      </section>
-
-      <section class="grid grid-cols-1 xl:grid-cols-3 gap-4">
-
+      <!-- ==================== CHAT ==================== -->
+      <section id="view-chat" class="view hidden space-y-4">
         <div class="glass rounded-2xl p-5">
-          <h3 class="font-semibold mb-3">Активные агенты (<span id="agents-count">0</span>)</h3>
-          <div id="agents-list" class="space-y-3 text-sm">
-            <p class="text-slate-500">Загрузка...</p>
+          <h2 class="text-2xl font-bold mb-4">💬 Чат с J.A.R.V.I.S.</h2>
+          <div id="chat-history" class="space-y-3 h-96 overflow-y-auto scroll mb-4 p-2 bg-black/20 rounded-xl">
+            <p class="text-slate-500 text-sm">Напишите сообщение — JARVIS ответит...</p>
           </div>
-        </div>
-
-        <div class="glass rounded-2xl p-5">
-          <h3 class="font-semibold mb-3">Текущие задачи (<span id="tasks-count">0</span>)</h3>
-          <div id="tasks-list" class="space-y-3 text-sm max-h-64 scroll">
-            <p class="text-slate-500">Загрузка...</p>
+          <div class="flex gap-2">
+            <input id="chat-input" type="text" placeholder="Напишите команду..." class="cmd-input flex-1 rounded-xl px-4 py-3 text-sm" />
+            <button onclick="sendChat()" class="bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 rounded-xl">Отправить</button>
           </div>
+          <p class="text-xs text-slate-500 mt-2">Попробуйте: статус, система, ресурсы, диски, журнал, помощь</p>
         </div>
-
-        <div class="glass rounded-2xl p-5">
-          <h3 class="font-semibold mb-3">Системный журнал</h3>
-          <div id="logs-list" class="space-y-2 text-xs max-h-64 scroll">
-            <p class="text-slate-500">Загрузка...</p>
-          </div>
-        </div>
-
       </section>
 
-      <section class="glass rounded-2xl p-5 border-yellow-500/30 hidden" id="approval-section">
-        <h3 class="font-semibold mb-3 text-yellow-400">🔔 Ожидают подтверждения</h3>
-        <div id="approvals-list" class="space-y-3"></div>
+      <!-- ==================== AGENTS ==================== -->
+      <section id="view-agents" class="view hidden space-y-4">
+        <div class="flex items-center justify-between"><h2 class="text-2xl font-bold">👥 Агенты</h2><button onclick="loadAgentsDetailed()" class="bg-sky-600 hover:bg-sky-500 text-white text-xs px-3 py-1 rounded">Обновить</button></div>
+        <div id="agents-detailed" class="grid grid-cols-1 md:grid-cols-2 gap-4"><p class="text-slate-500">Загрузка...</p></div>
       </section>
 
-      <section class="glass rounded-2xl p-5 border-cyan-500/30">
-        <h3 class="font-semibold mb-3 text-cyan-400">📊 Расход токенов (7 дней)</h3>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-          <div>Стоимость: <span id="usage-cost" class="font-mono text-cyan-300">—</span></div>
-          <div>Вход: <span id="usage-tin" class="font-mono">—</span></div>
-          <div>Выход: <span id="usage-tout" class="font-mono">—</span></div>
+      <!-- ==================== TASKS ==================== -->
+      <section id="view-tasks" class="view hidden space-y-4">
+        <div class="flex items-center justify-between"><h2 class="text-2xl font-bold">✅ Задачи</h2><button onclick="loadTasksFull()" class="bg-sky-600 hover:bg-sky-500 text-white text-xs px-3 py-1 rounded">Обновить</button></div>
+        <div class="glass rounded-2xl p-5 overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead><tr class="border-b border-gray-600 text-gray-400"><th class="p-2">Статус</th><th class="p-2">Task ID</th><th class="p-2">Агент</th><th class="p-2">Описание</th><th class="p-2">Время</th></tr></thead>
+            <tbody id="tasks-full-table"><tr><td colspan="5" class="p-3 text-slate-500">Загрузка...</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== VOICE ==================== -->
+      <section id="view-voice" class="view hidden space-y-4">
+        <h2 class="text-2xl font-bold">🎙️ Голос</h2>
+        <div class="glass rounded-2xl p-5">
+          <p class="text-slate-400 mb-4">Голосовой движок JARVIS 2.1. Доступен через консоль (<code class="text-sky-400">main.py → голос</code>) и Telegram-бот (голосовые сообщения).</p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div class="p-3 rounded-lg bg-white/5"><p class="text-xs text-slate-400">STT (распознавание)</p><p class="font-mono mt-1">faster-whisper (small, CPU, int8)</p></div>
+            <div class="p-3 rounded-lg bg-white/5"><p class="text-xs text-slate-400">TTS (синтез)</p><p class="font-mono mt-1">Silero v5_6_ru</p></div>
+            <div class="p-3 rounded-lg bg-white/5"><p class="text-xs text-slate-400">Команды JARVIS</p><p class="font-mono mt-1">статус, система, ресурсы, диски, диагностика, журнал</p></div>
+            <div class="p-3 rounded-lg bg-white/5"><p class="text-xs text-slate-400">Обучение фразам</p><p class="font-mono mt-1">CommandLearner (SQLite)</p></div>
+          </div>
+          <p class="text-xs text-slate-500 mt-4">💡 Веб-запись голоса — в разработке (нужен WebRTC). Пока — Telegram-бот принимает голосовые.</p>
+        </div>
+      </section>
+
+      <!-- ==================== RESOURCES ==================== -->
+      <section id="view-resources" class="view hidden space-y-4">
+        <div class="flex items-center justify-between"><h2 class="text-2xl font-bold">📊 Ресурсы</h2><button onclick="loadResourcesDetailed()" class="bg-sky-600 hover:bg-sky-500 text-white text-xs px-3 py-1 rounded">Обновить</button></div>
+        <div class="glass rounded-2xl p-5"><div id="resources-detailed" class="space-y-2 text-sm"><p class="text-slate-500">Загрузка...</p></div></div>
+      </section>
+
+      <!-- ==================== LOGS ==================== -->
+      <section id="view-logs" class="view hidden space-y-4">
+        <div class="flex items-center justify-between"><h2 class="text-2xl font-bold">📜 Журнал</h2><button onclick="loadLogs()" class="bg-sky-600 hover:bg-sky-500 text-white text-xs px-3 py-1 rounded">Обновить</button></div>
+        <div class="glass rounded-2xl p-5">
+          <pre id="logs-viewer" class="text-xs text-slate-300 whitespace-pre-wrap max-h-[500px] overflow-y-auto scroll font-mono">Загрузка...</pre>
+        </div>
+      </section>
+
+      <!-- ==================== SETTINGS ==================== -->
+      <section id="view-settings" class="view hidden space-y-4">
+        <h2 class="text-2xl font-bold">⚙️ Настройки</h2>
+        <div class="glass rounded-2xl p-5">
+          <div id="settings-summary" class="space-y-2 text-sm"><p class="text-slate-500">Загрузка...</p></div>
+          <div class="mt-6 pt-4 border-t border-gray-700 flex gap-3">
+            <button onclick="logout()" class="bg-red-600 hover:bg-red-500 text-white font-bold px-6 py-2 rounded-xl">Выйти</button>
+          </div>
         </div>
       </section>
 
@@ -225,7 +174,6 @@
         <button onclick="sendCommand()" class="w-11 h-11 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 flex items-center justify-center text-white font-bold hover:opacity-90">➤</button>
       </div>
     </footer>
-
   </main>
 </div>
 
@@ -233,248 +181,161 @@
 
 <script>
 function $(id) { return document.getElementById(id); }
+async function api(url, opts={}) { const res = await fetch(url, opts); if (res.status === 401) { location.href = '/login'; throw new Error('401'); } return res; }
+async function logout() { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; }
+function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
 
-async function api(url, opts={}) {
-  const res = await fetch(url, opts);
-  if (res.status === 401) { location.href = '/login'; throw new Error('401'); }
-  return res;
-}
-
-async function logout() {
-  await fetch('/api/auth/logout', { method: 'POST' });
-  location.href = '/login';
-}
-
-function updateClock() {
-  const now = new Date();
-  const pad = n => String(n).padStart(2, '0');
-  $('clock').textContent = `${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-}
-updateClock();
-setInterval(updateClock, 1000);
+function updateClock() { const now = new Date(); const pad = n => String(n).padStart(2, '0'); $('clock').textContent = `${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`; }
+updateClock(); setInterval(updateClock, 1000);
 
 const history = { cpu: [], ram: [], gpu: [], disk: [] };
 const MAX_POINTS = 30;
+function drawSpark(canvasId, data, color) { const canvas = $(canvasId); if (!canvas) return; const ctx = canvas.getContext('2d'); const w = canvas.width = canvas.clientWidth * 2; const h = canvas.height = 84; canvas.style.width = canvas.clientWidth + 'px'; canvas.style.height = '42px'; ctx.clearRect(0, 0, w, h); if (data.length < 2) return; ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.lineJoin = 'round'; data.forEach((v, i) => { const x = (i / (MAX_POINTS - 1)) * w; const y = h - (v / 100) * h * 0.85 - 6; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }); ctx.stroke(); }
 
-function drawSpark(canvasId, data, color) {
-  const canvas = $(canvasId);
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width = canvas.clientWidth * 2;
-  const h = canvas.height = 84;
-  canvas.style.width = canvas.clientWidth + 'px';
-  canvas.style.height = '42px';
-  ctx.clearRect(0, 0, w, h);
-  if (data.length < 2) return;
-  const max = 100;
-  ctx.beginPath();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
-  ctx.lineJoin = 'round';
-  data.forEach((v, i) => {
-    const x = (i / (MAX_POINTS - 1)) * w;
-    const y = h - (v / max) * h * 0.85 - 6;
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
-}
+async function loadMetrics() { try { const res = await api('/api/system/stats'); if (!res.ok) return; const m = await res.json(); const cpu = m.cpu_usage_percent ?? 0; $('m-cpu').textContent = Math.round(cpu) + '%'; history.cpu.push(cpu); if (history.cpu.length > MAX_POINTS) history.cpu.shift(); drawSpark('spark-cpu', history.cpu, '#38bdf8'); const ram = m.ram_usage_percent ?? 0; $('m-ram').textContent = Math.round(ram) + '%'; history.ram.push(ram); if (history.ram.length > MAX_POINTS) history.ram.shift(); drawSpark('spark-ram', history.ram, '#22c55e'); const gpu = m.gpu_usage_percent ?? null; $('m-gpu').textContent = gpu !== null ? Math.round(gpu) + '%' : 'N/A'; history.gpu.push(gpu || 0); if (history.gpu.length > MAX_POINTS) history.gpu.shift(); drawSpark('spark-gpu', history.gpu, '#a855f7'); const disk = m.disk_usage_percent ?? null; $('m-disk').textContent = disk !== null ? Math.round(disk) + '%' : '—'; history.disk.push(disk || 0); if (history.disk.length > MAX_POINTS) history.disk.shift(); drawSpark('spark-disk', history.disk, '#f59e0b'); } catch (e) { console.warn(e); } }
+loadMetrics(); setInterval(loadMetrics, 2000);
 
-async function loadMetrics() {
+async function loadAgents() { try { const res = await api('/api/agents/status'); const data = await res.json(); $('agents-count').textContent = data.agents.length; const list = $('agents-list'); list.innerHTML = ''; data.agents.forEach(a => { const ready = a.label === 'Готов'; list.innerHTML += `<div class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5"><div class="flex items-center gap-2"><span class="${ready ? 'text-emerald-400' : 'text-slate-500'}">●</span><span>${esc(a.name)}</span></div><span class="${ready ? 'badge-ready' : 'text-xs text-slate-400'}">${esc(a.label)}</span></div>`; }); } catch (e) { console.warn(e); } }
+loadAgents(); setInterval(loadAgents, 5000);
+
+async function loadTasks() { try { const res = await api('/api/tasks'); const data = await res.json(); $('tasks-count').textContent = data.tasks.length; const list = $('tasks-list'); if (!data.tasks.length) { list.innerHTML = '<p class="text-slate-500">Задач пока нет</p>'; return; } list.innerHTML = data.tasks.slice(0, 8).map(t => `<div class="p-2 rounded-lg bg-white/5"><div class="flex justify-between"><span class="font-medium">${esc(t.description)}</span><span class="${t.success ? 'text-emerald-400' : 'text-red-400'}">${t.success ? '✅' : '❌'}</span></div><div class="text-xs text-slate-400 mt-1">${esc(t.agent)} · ${esc(t.task_id)}</div></div>`).join(''); const logs = $('logs-list'); logs.innerHTML = data.tasks.slice(0, 8).map(t => { const time = (t.created_at || '').slice(11, 16); return `<div class="flex gap-2"><span class="${t.success ? 'text-emerald-400' : 'text-red-400'}">${t.success ? '✔' : '✖'}</span><span class="text-slate-400">${time}</span><span>${esc(t.agent)}: ${esc(t.description)}</span></div>`; }).join(''); } catch (e) { console.warn(e); } }
+loadTasks(); setInterval(loadTasks, 10000);
+
+async function loadApprovals() { try { const res = await api('/api/approvals'); const data = await res.json(); const section = $('approval-section'); const list = $('approvals-list'); if (!data.pending.length) { section.classList.add('hidden'); return; } section.classList.remove('hidden'); list.innerHTML = data.pending.map(req => `<div class="bg-gray-800/60 p-3 rounded border border-yellow-600/40 flex items-center justify-between gap-3"><div><p class="text-sm font-semibold">${esc(req.reason)}</p><p class="text-xs text-slate-400 font-mono">ID: ${esc(req.request_id)}</p></div><div class="flex gap-2"><button onclick="resolveApproval('${esc(req.request_id)}', 'grant')" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold">Одобрить</button><button onclick="resolveApproval('${esc(req.request_id)}', 'reject')" class="bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold">Отклонить</button></div></div>`).join(''); } catch (e) { console.warn(e); } }
+async function resolveApproval(id, action) { await fetch(`/api/approvals/${id}/${action}`, { method: 'POST' }); loadApprovals(); loadTasks(); }
+loadApprovals(); setInterval(loadApprovals, 5000);
+
+async function loadUsage() { try { const res = await api('/api/usage/stats'); if (!res.ok) return; const data = await res.json(); $('usage-cost').textContent = '$' + data.total_cost_usd.toFixed(4); $('usage-tin').textContent = data.total_tokens.tokens_in; $('usage-tout').textContent = data.total_tokens.tokens_out; } catch (e) { console.warn(e); } }
+loadUsage(); setInterval(loadUsage, 15000);
+
+async function sendCommand() { const input = $('cmd-input'); const text = input.value.trim(); if (!text) return; input.value = ''; try { const res = await api('/api/command', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) }); const data = await res.json(); showToast('JARVIS', data.success ? data.response : ('Ошибка: ' + data.error)); } catch (e) { showToast('Ошибка', String(e)); } }
+$('cmd-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendCommand(); });
+
+function showToast(title, text) { const el = document.createElement('div'); el.className = 'toast glass rounded-xl p-3 text-sm border-l-4 border-sky-400 max-w-sm'; el.innerHTML = `<p class="font-bold text-sky-300">${esc(title)}</p><p class="text-slate-300 mt-1 break-words">${esc(text)}</p>`; $('toasts').appendChild(el); setTimeout(() => el.remove(), 6000); }
+
+// ========== CHAT ==========
+async function sendChat() {
+  const input = $('chat-input'); const text = input.value.trim(); if (!text) return; input.value = '';
+  const history = $('chat-history');
+  if (history.querySelector('p.text-slate-500')) history.innerHTML = '';
+  history.innerHTML += `<div class="bg-sky-500/20 p-3 rounded-lg ml-12"><p class="text-xs text-sky-300 mb-1">Вы</p><p class="text-sm">${esc(text)}</p></div>`;
+  history.scrollTop = history.scrollHeight;
   try {
-    const res = await api('/api/system/stats');
-    if (!res.ok) return;
-    const m = await res.json();
-
-    const cpu = m.cpu_usage_percent ?? 0;
-    $('m-cpu').textContent = Math.round(cpu) + '%';
-    history.cpu.push(cpu); if (history.cpu.length > MAX_POINTS) history.cpu.shift();
-    drawSpark('spark-cpu', history.cpu, '#38bdf8');
-
-    const ram = m.ram_usage_percent ?? 0;
-    $('m-ram').textContent = Math.round(ram) + '%';
-    history.ram.push(ram); if (history.ram.length > MAX_POINTS) history.ram.shift();
-    drawSpark('spark-ram', history.ram, '#22c55e');
-
-    const gpu = m.gpu_usage_percent ?? null;
-    $('m-gpu').textContent = gpu !== null ? Math.round(gpu) + '%' : 'N/A';
-    history.gpu.push(gpu || 0); if (history.gpu.length > MAX_POINTS) history.gpu.shift();
-    drawSpark('spark-gpu', history.gpu, '#a855f7');
-
-    const disk = m.disk_usage_percent ?? null;
-    $('m-disk').textContent = disk !== null ? Math.round(disk) + '%' : '—';
-    history.disk.push(disk || 0); if (history.disk.length > MAX_POINTS) history.disk.shift();
-    drawSpark('spark-disk', history.disk, '#f59e0b');
-  } catch (e) { console.warn(e); }
-}
-loadMetrics();
-setInterval(loadMetrics, 2000);
-
-async function loadAgents() {
-  try {
-    const res = await api('/api/agents/status');
+    const res = await api('/api/command', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) });
     const data = await res.json();
-    $('agents-count').textContent = data.agents.length;
-    const list = $('agents-list');
-    list.innerHTML = '';
-    data.agents.forEach(a => {
+    const response = data.success ? data.response : ('Ошибка: ' + data.error);
+    history.innerHTML += `<div class="bg-gray-800/60 p-3 rounded-lg mr-12"><p class="text-xs text-emerald-300 mb-1">J.A.R.V.I.S.</p><p class="text-sm whitespace-pre-wrap">${esc(response)}</p></div>`;
+    history.scrollTop = history.scrollHeight;
+  } catch (e) {
+    history.innerHTML += `<div class="bg-red-900/50 p-3 rounded-lg"><p class="text-sm">Ошибка: ${esc(e)}</p></div>`;
+  }
+}
+$('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
+
+// ========== AGENTS (detailed) ==========
+async function loadAgentsDetailed() {
+  try {
+    const res = await api('/api/agents/status'); const data = await res.json();
+    const list = $('agents-detailed');
+    list.innerHTML = data.agents.map(a => {
       const ready = a.label === 'Готов';
-      list.innerHTML += `
-        <div class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5">
-          <div class="flex items-center gap-2">
-            <span class="${ready ? 'text-emerald-400' : 'text-slate-500'}">●</span>
-            <span>${a.name}</span>
-          </div>
-          <span class="${ready ? 'badge-ready' : 'text-xs text-slate-400'}">${a.label}</span>
-        </div>`;
-    });
-  } catch (e) { console.warn(e); }
-}
-loadAgents();
-setInterval(loadAgents, 5000);
-
-async function loadTasks() {
-  try {
-    const res = await api('/api/tasks');
-    const data = await res.json();
-    $('tasks-count').textContent = data.tasks.length;
-    const list = $('tasks-list');
-    if (!data.tasks.length) {
-      list.innerHTML = '<p class="text-slate-500">Задач пока нет</p>';
-      return;
-    }
-    list.innerHTML = data.tasks.slice(0, 8).map(t => `
-      <div class="p-2 rounded-lg bg-white/5">
-        <div class="flex justify-between">
-          <span class="font-medium">${t.description}</span>
-          <span class="${t.success ? 'text-emerald-400' : 'text-red-400'}">${t.success ? '✅' : '❌'}</span>
-        </div>
-        <div class="text-xs text-slate-400 mt-1">${t.agent} · ${t.task_id}</div>
-      </div>
-    `).join('');
-
-    const logs = $('logs-list');
-    logs.innerHTML = data.tasks.slice(0, 8).map(t => {
-      const time = (t.created_at || '').slice(11, 16);
-      return `<div class="flex gap-2">
-        <span class="${t.success ? 'text-emerald-400' : 'text-red-400'}">${t.success ? '✔' : '✖'}</span>
-        <span class="text-slate-400">${time}</span>
-        <span>${t.agent}: ${t.description}</span>
-      </div>`;
+      return `<div class="glass rounded-2xl p-5"><div class="flex items-center justify-between mb-3"><h3 class="text-lg font-bold">${esc(a.name)}</h3><span class="${ready ? 'badge-ready' : 'text-xs text-slate-400'}">${esc(a.label)}</span></div><p class="text-sm text-slate-400">${esc(a.description)}</p><p class="text-xs text-slate-500 mt-3 font-mono">state: ${esc(a.state)}</p></div>`;
     }).join('');
   } catch (e) { console.warn(e); }
 }
-loadTasks();
-setInterval(loadTasks, 10000);
 
-async function loadApprovals() {
+// ========== TASKS (full) ==========
+async function loadTasksFull() {
   try {
-    const res = await api('/api/approvals');
-    const data = await res.json();
-    const section = $('approval-section');
-    const list = $('approvals-list');
-    if (!data.pending.length) {
-      section.classList.add('hidden');
-      return;
-    }
-    section.classList.remove('hidden');
-    list.innerHTML = data.pending.map(req => `
-      <div class="bg-gray-800/60 p-3 rounded border border-yellow-600/40 flex items-center justify-between gap-3">
-        <div>
-          <p class="text-sm font-semibold">${req.reason}</p>
-          <p class="text-xs text-slate-400 font-mono">ID: ${req.request_id}</p>
-        </div>
-        <div class="flex gap-2">
-          <button onclick="resolveApproval('${req.request_id}', 'grant')" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold">Одобрить</button>
-          <button onclick="resolveApproval('${req.request_id}', 'reject')" class="bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold">Отклонить</button>
-        </div>
-      </div>
-    `).join('');
+    const res = await api('/api/tasks'); const data = await res.json();
+    const tbody = $('tasks-full-table');
+    if (!data.tasks.length) { tbody.innerHTML = '<tr><td colspan="5" class="p-3 text-slate-500">Задач пока нет</td></tr>'; return; }
+    tbody.innerHTML = data.tasks.map(t => {
+      const time = (t.created_at || '').slice(11, 19);
+      return `<tr class="border-b border-gray-700/50 hover:bg-white/5"><td class="p-2">${t.success ? '✅' : '❌'}</td><td class="p-2 font-mono text-xs">${esc(t.task_id)}</td><td class="p-2">${esc(t.agent)}</td><td class="p-2">${esc(t.description)}</td><td class="p-2 text-slate-500">${esc(time)}</td></tr>`;
+    }).join('');
   } catch (e) { console.warn(e); }
 }
-async function resolveApproval(id, action) {
-  await fetch(`/api/approvals/${id}/${action}`, { method: 'POST' });
-  loadApprovals();
-  loadTasks();
-}
-loadApprovals();
-setInterval(loadApprovals, 5000);
 
-async function loadUsage() {
+// ========== RESOURCES (detailed) ==========
+async function loadResourcesDetailed() {
   try {
-    const res = await api('/api/usage/stats');
-    if (!res.ok) return;
-    const data = await res.json();
-    $('usage-cost').textContent = '$' + data.total_cost_usd.toFixed(4);
-    $('usage-tin').textContent = data.total_tokens.tokens_in;
-    $('usage-tout').textContent = data.total_tokens.tokens_out;
+    const res = await api('/api/system/stats'); const m = await res.json();
+    const el = $('resources-detailed');
+    const disk = m.disk_usage_percent != null ? Math.round(m.disk_usage_percent) + '%' : '—';
+    el.innerHTML = `<div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <div><p class="text-slate-400 text-xs">CPU</p><p class="text-2xl font-bold">${Math.round(m.cpu_usage_percent)}%</p></div>
+      <div><p class="text-slate-400 text-xs">RAM</p><p class="text-2xl font-bold">${Math.round(m.ram_usage_percent)}%</p></div>
+      <div><p class="text-slate-400 text-xs">Диск</p><p class="text-2xl font-bold">${disk}</p></div>
+      <div><p class="text-slate-400 text-xs">RAM всего</p><p>${esc(m.ram_total_gb)} ГБ</p></div>
+      <div><p class="text-slate-400 text-xs">RAM свободно</p><p>${esc(m.ram_available_gb)} ГБ</p></div>
+      <div><p class="text-slate-400 text-xs">ОС</p><p>${esc(m.os)} ${esc(m.os_version)}</p></div>
+      <div><p class="text-slate-400 text-xs">Машина</p><p>${esc(m.machine)}</p></div>
+      <div><p class="text-slate-400 text-xs">Процессор</p><p class="text-xs">${esc(m.processor || '—')}</p></div>
+      <div><p class="text-slate-400 text-xs">Пользователь</p><p>${esc(m.username)}</p></div>
+    </div><div class="mt-4 pt-4 border-t border-gray-700"><p class="text-slate-400 text-xs mb-2">Диски</p><pre class="text-xs text-slate-400 whitespace-pre-wrap font-mono">${esc(m.disk_info || '—')}</pre></div>`;
   } catch (e) { console.warn(e); }
 }
-loadUsage();
-setInterval(loadUsage, 15000);
 
-async function sendCommand() {
-  const input = $('cmd-input');
-  const text = input.value.trim();
-  if (!text) return;
-  input.value = '';
+// ========== LOGS ==========
+async function loadLogs() {
   try {
-    const res = await api('/api/command', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ text })
-    });
-    const data = await res.json();
-    showToast('JARVIS', data.success ? data.response : ('Ошибка: ' + data.error));
-  } catch (e) {
-    showToast('Ошибка', String(e));
-  }
-}
-$('cmd-input').addEventListener('keydown', e => {
-  if (e.key === 'Enter') sendCommand();
-});
-
-function showToast(title, text) {
-  const el = document.createElement('div');
-  el.className = 'toast glass rounded-xl p-3 text-sm border-l-4 border-sky-400 max-w-sm';
-  el.innerHTML = `<p class="font-bold text-sky-300">${title}</p><p class="text-slate-300 mt-1 break-words">${text}</p>`;
-  $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), 6000);
+    const res = await api('/api/logs?lines=200'); const data = await res.json();
+    const viewer = $('logs-viewer');
+    if (!data.logs || data.logs.length === 0) { viewer.textContent = 'Журнал пуст или не найден: ' + (data.path || 'logs/jarvis.log'); return; }
+    viewer.textContent = data.logs.join('\n');
+  } catch (e) { $('logs-viewer').textContent = 'Ошибка: ' + e; }
 }
 
-let ws = null;
-function connectWS() {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws/events`);
-  ws.onopen = () => { $('ws-status').textContent = '🟢 online'; $('ws-status').className = 'ml-4 text-xs text-emerald-400'; };
-  ws.onclose = () => {
-    $('ws-status').textContent = '🔴 offline';
-    $('ws-status').className = 'ml-4 text-xs text-red-400';
-    setTimeout(connectWS, 3000);
-  };
-  ws.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data);
-      if (data.name.startsWith('workflow.') || data.name.startsWith('task.') || data.name.startsWith('approval.')) {
-        loadTasks();
-        loadApprovals();
-        loadAgents();
-      }
-      showToast(data.name, data.source || 'event');
-    } catch (e) { console.warn(e); }
-  };
+// ========== SETTINGS ==========
+async function loadSettingsSummary() {
+  try {
+    const res = await api('/api/settings/summary'); const s = await res.json();
+    const mark = v => v ? '<span class="text-emerald-400">✅ да</span>' : '<span class="text-slate-500">❌ нет</span>';
+    $('settings-summary').innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div><p class="text-slate-400 text-xs">Приложение</p><p>${esc(s.app_name)}</p></div>
+      <div><p class="text-slate-400 text-xs">Версия</p><p>${esc(s.version)}</p></div>
+      <div><p class="text-slate-400 text-xs">Окружение</p><p>${esc(s.environment)}</p></div>
+      <div><p class="text-slate-400 text-xs">Аутентификация</p><p>${mark(s.auth_enabled)}</p></div>
+      <div><p class="text-slate-400 text-xs">Telegram</p><p>${mark(s.telegram_configured)}</p></div>
+      <div><p class="text-slate-400 text-xs">DeepSeek</p><p>${mark(s.deepseek_configured)}</p></div>
+      <div><p class="text-slate-400 text-xs">GitHub</p><p>${mark(s.github_configured)}</p></div>
+      <div><p class="text-slate-400 text-xs">Дневной бюджет LLM</p><p>$${esc(s.daily_budget_usd)}</p></div>
+      <div><p class="text-slate-400 text-xs">Инструментов</p><p>${esc(s.tools_count)}</p></div>
+    </div>`;
+  } catch (e) { console.warn(e); }
 }
-connectWS();
+
+// ========== VIEW SWITCHING ==========
+function showView(tab) {
+  document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+  const view = $('view-' + tab);
+  if (view) view.classList.remove('hidden');
+  if (tab === 'agents') loadAgentsDetailed();
+  if (tab === 'tasks') loadTasksFull();
+  if (tab === 'resources') loadResourcesDetailed();
+  if (tab === 'logs') loadLogs();
+  if (tab === 'settings') loadSettingsSummary();
+}
 
 document.querySelectorAll('.sidebar-item').forEach(el => {
   el.addEventListener('click', () => {
     document.querySelectorAll('.sidebar-item').forEach(x => x.classList.remove('active'));
     el.classList.add('active');
-    const tab = el.dataset.tab;
-    if (tab !== 'dashboard') {
-      showToast('Раздел', `${el.textContent.trim()} — в разработке. Скоро подключим.`);
-    }
+    showView(el.dataset.tab);
   });
 });
+
+// ========== WEBSOCKET ==========
+let ws = null;
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws/events`);
+  ws.onopen = () => { $('ws-status').textContent = '🟢 online'; $('ws-status').className = 'ml-4 text-xs text-emerald-400'; };
+  ws.onclose = () => { $('ws-status').textContent = '🔴 offline'; $('ws-status').className = 'ml-4 text-xs text-red-400'; setTimeout(connectWS, 3000); };
+  ws.onmessage = (event) => { try { const data = JSON.parse(event.data); if (data.name.startsWith('workflow.') || data.name.startsWith('task.') || data.name.startsWith('approval.')) { loadTasks(); loadApprovals(); loadAgents(); } showToast(data.name, data.source || 'event'); } catch (e) { console.warn(e); } };
+}
+connectWS();
 </script>
 </body>
 </html>
