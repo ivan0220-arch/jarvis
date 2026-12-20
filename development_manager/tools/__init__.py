@@ -1,3 +1,7 @@
+﻿from pathlib import Path
+
+from development_manager.core.tool import ToolRegistry
+from development_manager.security.approval_system import ApprovalSystem
 from development_manager.tools.deterministic import (
     DependencyGraphTool,
     EchoTool,
@@ -8,6 +12,8 @@ from development_manager.tools.deterministic import (
 from development_manager.tools.llm_tool import LLMTool
 from development_manager.tools.time_tool import TimeTool
 from development_manager.tools.scheduler_tool import SchedulerTool
+from development_manager.version_control import register_git_tool
+from development_manager.integrations import register_github_tool
 
 __all__ = [
     "EchoTool",
@@ -21,18 +27,27 @@ __all__ = [
 ]
 
 
-def register_all_tools(registry) -> None:
-    """Регистрирует все базовые инструменты проекта.
-
-    Включает в себя:
-    - 4 детерминированных инструмента из deterministic.py
-      (echo, python_syntax_check, project_scan, dependency_graph)
-    - TimeTool (точное время и таймзоны)
-    - SchedulerTool (отложенные задачи и напоминания)
-
-    Примечание: LLMTool не регистрируется здесь, так как ему
-    требуется объект ModelAdapter, который создаётся отдельно.
-    """
+def register_all_tools(
+    registry: ToolRegistry,
+    *,
+    repo_path: str | Path | None = None,
+    approval_system: ApprovalSystem | None = None,
+    github_enabled: bool = False,
+) -> None:
+    """Register standard tools and optionally Git and GitHub integrations."""
     _register_deterministic_tools(registry)
     registry.register(TimeTool())
     registry.register(SchedulerTool())
+
+    if repo_path is not None:
+        register_git_tool(
+            registry,
+            repo_path,
+            approval_system=approval_system,
+        )
+
+    if github_enabled:
+        register_github_tool(
+            registry,
+            approval_system=approval_system,
+        )
