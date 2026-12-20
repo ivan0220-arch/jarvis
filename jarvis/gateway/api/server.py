@@ -11,7 +11,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -546,6 +546,14 @@ async def get_settings_summary():
         "daily_budget_usd": os.getenv("JARVIS_DAILY_LLM_BUDGET_USD", "5.0"),
         "tools_count": len(tools.names()),
     }
+
+@app.get("/bg.jpg")
+async def get_bg():
+    """Фоновое изображение для дашборда (Iron Man)."""
+    bg = Path(__file__).parent / "bg.jpg"
+    if not bg.is_file():
+        raise HTTPException(status_code=404, detail="bg.jpg not found")
+    return FileResponse(bg)
 
 if __name__ == "__main__":
     import uvicorn
