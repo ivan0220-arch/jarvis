@@ -709,3 +709,114 @@ async def test_lock_screen_requires_approval():
 
     assert result.success is False
     assert "ApprovalSystem" in result.error
+
+
+@pytest.mark.asyncio
+async def test_get_active_window_success(monkeypatch):
+    import ctypes
+
+    class FakeUser32:
+        def GetForegroundWindow(self):
+            return 100
+
+        def GetWindowTextLengthW(self, hwnd):
+            return 10
+
+        def GetWindowTextW(self, hwnd, buffer, size):
+            buffer.value = "Calculator"
+            return 10
+
+        def GetWindowThreadProcessId(self, hwnd, pid):
+            pid._obj.value = 1234
+            return 1
+
+    class FakeWindll:
+        user32 = FakeUser32()
+
+    class FakeProcess:
+        def __init__(self, pid):
+            assert pid == 1234
+
+        def name(self):
+            return "calc.exe"
+
+    monkeypatch.setattr(ctypes, "windll", FakeWindll(), raising=False)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.psutil.Process",
+        FakeProcess,
+    )
+
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "get_active_window"},
+    ))
+
+    assert result.success is True
+    assert result.output["title"] == "Calculator"
+    assert result.output["pid"] == 1234
+    assert result.output["process_name"] == "calc.exe"
+
+
+@pytest.mark.asyncio
+async def test_get_active_window_not_found(monkeypatch):
+    import ctypes
+
+    class FakeUser32:
+        def GetForegroundWindow(self):
+            return 0
+
+    class FakeWindll:
+        user32 = FakeUser32()
+
+    monkeypatch.setattr(ctypes, "windll", FakeWindll(), raising=False)
+
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "get_active_window"},
+    ))
+
+    assert result.success is False
+    assert "No active window" in result.error
+
+
+@pytest.mark.asyncio
+async def test_get_active_window_process_unavailable(monkeypatch):
+    import ctypes
+    import psutil
+
+    class FakeUser32:
+        def GetForegroundWindow(self):
+            return 100
+
+        def GetWindowTextLengthW(self, hwnd):
+            return 5
+
+        def GetWindowTextW(self, hwnd, buffer, size):
+            buffer.value = "Editor"
+            return 6
+
+        def GetWindowThreadProcessId(self, hwnd, pid):
+            pid._obj.value = 5678
+            return 1
+
+    class FakeWindll:
+        user32 = FakeUser32()
+
+    def unavailable_process(pid):
+        raise psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(ctypes, "windll", FakeWindll(), raising=False)
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.psutil.Process",
+        unavailable_process,
+    )
+
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={"operation": "get_active_window"},
+    ))
+
+    assert result.success is True
+    assert result.output["title"] == "Editor"
+    assert result.output["pid"] == 5678
+    assert result.output["process_name"] is None

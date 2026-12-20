@@ -43,6 +43,7 @@ class WindowsClientTool(Tool):
             "get_clipboard": self._get_clipboard,
             "set_clipboard": self._set_clipboard,
             "lock_screen": self._lock_screen,
+            "get_active_window": self._get_active_window,
             "start_service": self._start_service,
             "stop_service": self._stop_service,
             "restart_service": self._restart_service,
@@ -377,6 +378,35 @@ class WindowsClientTool(Tool):
 
         return self._success({
             "locked": True,
+        })
+
+    async def _get_active_window(self, request: ToolRequest) -> ToolResult:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return self._error("No active window found")
+
+        length = user32.GetWindowTextLengthW(hwnd)
+        title_buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title_buffer, length + 1)
+
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+
+        process_name = None
+        try:
+            process_name = psutil.Process(pid.value).name()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+        return self._success({
+            "title": title_buffer.value,
+            "pid": pid.value,
+            "process_name": process_name,
         })
 
     async def _terminate_process(
