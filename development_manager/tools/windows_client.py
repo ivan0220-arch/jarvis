@@ -43,6 +43,7 @@ class WindowsClientTool(Tool):
             "get_clipboard": self._get_clipboard,
             "set_clipboard": self._set_clipboard,
             "lock_screen": self._lock_screen,
+            "power_control": self._power_control,
             "get_active_window": self._get_active_window,
             "window_control": self._window_control,
             "audio_control": self._audio_control,
@@ -360,6 +361,51 @@ class WindowsClientTool(Tool):
         return self._success({
             "written": True,
             "length": len(text),
+        })
+
+    async def _power_control(self, request: ToolRequest) -> ToolResult:
+        action = request.arguments.get("action")
+        commands = {
+            "shutdown": ["shutdown.exe", "/s", "/t", "60"],
+            "restart": ["shutdown.exe", "/r", "/t", "60"],
+            "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+            "cancel_shutdown": ["shutdown.exe", "/a"],
+        }
+
+        command = commands.get(action)
+        if command is None:
+            return self._error(
+                "Invalid action. Expected shutdown, restart, sleep, or cancel_shutdown"
+            )
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Windows power control: {action}",
+            step_id=request.context.get("step_id", ""),
+        )
+        if decision != ApprovalDecision.GRANTED:
+            return self._error(f"Power control action '{action}' was not approved")
+
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            shell=False,
+        )
+        if result.returncode != 0:
+            return self._error(
+                result.stderr.strip() or f"Power control action '{action}' failed"
+            )
+
+        return self._success({
+            "action": action,
+            "scheduled": action in {"shutdown", "restart"},
+            "delay_seconds": 60 if action in {"shutdown", "restart"} else 0,
         })
 
     async def _lock_screen(self, request: ToolRequest) -> ToolResult:
