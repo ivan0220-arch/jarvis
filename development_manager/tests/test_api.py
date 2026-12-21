@@ -96,3 +96,120 @@ def test_approval_flow(client):
     resolved_req = approval_system.get(req_id)
     assert resolved_req is not None
     assert resolved_req.decision == ApprovalDecision.GRANTED
+
+
+@pytest.fixture
+def command_engine(tmp_path, monkeypatch):
+    from jarvis.core.engine import JarvisEngine
+    from jarvis.gateway.api import server
+
+    with monkeypatch.context() as context:
+        context.chdir(tmp_path)
+        engine = JarvisEngine()
+
+    monkeypatch.setattr(server, "_get_jarvis", lambda: engine)
+
+    return engine
+
+
+def test_api_command_status(client, command_engine):
+    response = client.post(
+        "/api/command",
+        json={"text": "статус"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert "J.A.R.V.I.S" in data["response"]
+
+
+def test_api_command_echo(client, command_engine):
+    response = client.post(
+        "/api/command",
+        json={"text": "инструмент echo hello=world"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert "echo" in data["response"]
+    assert "world" in data["response"]
+    assert "Ошибка" not in data["response"]
+
+
+def test_api_command_unknown(client, command_engine):
+    response = client.post(
+        "/api/command",
+        json={"text": "несуществующая команда"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "Команда не распознана."
+
+
+def test_api_command_empty(client, command_engine):
+    response = client.post(
+        "/api/command",
+        json={"text": ""},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "Введите команду."
+
+
+
+@pytest.mark.parametrize(
+    "command,success,recognized,exiting,expected",
+    [
+        ("статус", True, True, False, "J.A.R.V.I.S"),
+        ("выход", True, True, True, "Завершение работы"),
+        ("", False, False, False, "Введите команду"),
+        ("несуществующая команда", False, False, False, "Команда не распознана"),
+        ("инструмент nonexistent_test_tool", False, True, False, "Ошибка"),
+        ("инструмент echo message=Ошибка", True, True, False, "echo"),
+        ("запомни", False, True, False, "Формат"),
+    ],
+)
+def test_api_structured_command_outcome(
+    client, command_engine, command,
+    success, recognized, exiting, expected,
+):
+    response = client.post(
+        "/api/command",
+        json={"text": command},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["success"] is success
+    assert data["recognized"] is recognized
+    assert data["exit_requested"] is exiting
+    assert (data["error"] is None) is success
+    assert expected in data["response"]
+
+
+def test_api_command_engine_exception(client, monkeypatch):
+    from jarvis.gateway.api import server
+
+    def failing_engine():
+        raise RuntimeError("Engine unavailable")
+
+    monkeypatch.setattr(server, "_get_jarvis", failing_engine)
+
+    response = client.post(
+        "/api/command",
+        json={"text": "статус"},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["success"] is False
+    assert data["recognized"] is False
+    assert data["exit_requested"] is False
+    assert "Engine unavailable" in data["error"]
+    assert isinstance(data["response"], str)

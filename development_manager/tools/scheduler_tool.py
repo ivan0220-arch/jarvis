@@ -53,7 +53,7 @@ class SchedulerTool(Tool):
         if action == "add":
             return self._add(request)
         elif action == "list":
-            return self._list()
+            return self._list(request.arguments.get("status", "pending"))
         elif action == "cancel":
             return self._cancel(request)
         else:
@@ -96,10 +96,18 @@ class SchedulerTool(Tool):
             },
         )
 
-    def _list(self) -> ToolResult:
+    def _list(self, status: str = "pending") -> ToolResult:
+        if status not in ("pending", "done", "cancelled", "failed"):
+            return ToolResult(
+                tool=self.name,
+                success=False,
+                error=f"Unknown status: {status}",
+            )
+
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                "SELECT * FROM scheduled_tasks WHERE status = 'pending' ORDER BY run_at"
+                "SELECT * FROM scheduled_tasks WHERE status = ? ORDER BY run_at",
+                (status,),
             ).fetchall()
 
         tasks = [
@@ -178,7 +186,17 @@ def mark_task_done(db_path: Path | str, task_id: int) -> None:
     """Отмечает задачу как выполненную."""
     with sqlite3.connect(db_path) as conn:
         conn.execute(
-            "UPDATE scheduled_tasks SET status = 'done' WHERE id = ?",
+            "UPDATE scheduled_tasks SET status = 'done' WHERE id = ? AND status = 'pending'",
+            (task_id,),
+        )
+        conn.commit()
+
+
+def mark_task_failed(db_path: Path | str, task_id: int) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE scheduled_tasks SET status = 'failed' "
+            "WHERE id = ? AND status = 'pending'",
             (task_id,),
         )
         conn.commit()

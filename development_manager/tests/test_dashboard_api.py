@@ -45,4 +45,7 @@ def test_command_empty(client):
     response = client.post("/api/command", json={"text": ""})
     assert response.status_code == 200
     data = response.json()
-    assert data["success"] is True
+    assert data["success"] is False
+    assert data["recognized"] is False
+    assert data["exit_requested"] is False
+    assert data["error"] == data["response"]

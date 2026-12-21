@@ -120,7 +120,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     try:
-        response = jarvis.process_command(user_text)
+        response = await jarvis.async_process_command(user_text)
         await send_long_message(update, response)
     except Exception as e:
         logger.error(f"Ошибка при обработке текста: {e}")
@@ -168,7 +168,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         # Передаём текст в JARVIS
-        response = jarvis.process_command(text)
+        response = await jarvis.async_process_command(text)
         await send_long_message(update, response)
 
     except Exception as e:

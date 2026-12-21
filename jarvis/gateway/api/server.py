@@ -499,10 +499,22 @@ async def run_command(payload: CommandRequest):
     """Выполняет текстовую команду через JarvisEngine (для командной строки дашборда)."""
     try:
         jarvis = _get_jarvis()
-        response = jarvis.process_command(payload.text)
-        return {"success": True, "response": str(response)}
+        outcome = await jarvis.async_process_command_result(payload.text)
+        return {
+            "success": outcome.success,
+            "response": str(outcome.response),
+            "error": outcome.error,
+            "recognized": outcome.recognized,
+            "exit_requested": outcome.exit_requested,
+        }
     except Exception as exc:
-        return {"success": False, "error": str(exc)}
+        return {
+            "success": False,
+            "response": str(exc),
+            "error": str(exc),
+            "recognized": False,
+            "exit_requested": False,
+        }
 
 
 # ============================================================

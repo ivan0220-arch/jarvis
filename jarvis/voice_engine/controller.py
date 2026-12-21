@@ -3,8 +3,6 @@ from pathlib import Path
 
 from jarvis.voice.audio_input import AudioInput
 from jarvis.voice_engine.engine import VoiceEngine
-from jarvis.voice_engine.processing.command_learner import CommandLearner
-from jarvis.voice_engine.processing.command_processor import CommandProcessor
 
 
 class VoiceController:
@@ -15,13 +13,6 @@ class VoiceController:
         self.voice = VoiceEngine()
         self.audio = AudioInput()
 
-        # #107: подключаем обученные фразы к голосовому режиму
-        self.command_learner = CommandLearner(
-            "jarvis/storage/command_aliases.sqlite3"
-        )
-        self.command_processor = CommandProcessor(
-            learner=self.command_learner
-        )
         self.running = False
 
     def start(self):
@@ -57,22 +48,21 @@ class VoiceController:
 
                     print(f"Распознано: {raw_command}")
 
-                    command = self.command_processor.process(raw_command)
+                    outcome = self.jarvis.process_command_result(raw_command)
 
-                    if command is None:
+                    if not outcome.recognized:
                         print("Команда не распознана или недостаточно уверенно определена.")
                         continue
 
-                    print(f"Команда: {command}")
                     print(f"Язык: {language}")
 
-                    if command == "выход":
+                    if outcome.exit_requested:
                         response = "Голосовой режим завершён."
                         print(f"JARVIS: {response}")
                         self.voice.speak(response)
                         break
 
-                    response = self.jarvis.process_command(command)
+                    response = outcome.response
 
                     if response:
                         print(f"JARVIS: {response}")

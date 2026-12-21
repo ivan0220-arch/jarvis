@@ -3,7 +3,12 @@ import logging
 from pathlib import Path
 from typing import Callable, Awaitable
 
-from development_manager.tools.scheduler_tool import get_due_tasks, mark_task_done
+from development_manager.tools.scheduler_tool import (
+    get_due_tasks,
+    mark_task_done,
+    mark_task_failed,
+)
+from development_manager.core.secret_masker import mask_secrets
 
 logger = logging.getLogger("jarvis.scheduler")
 
@@ -52,17 +57,43 @@ class SchedulerService:
 
     async def _check_and_run(self):
         due = get_due_tasks(self.db_path)
+
         for task in due:
-            logger.info(f"Executing scheduled task #{task['task_id']}: {task['command']}")
+            task_id = task["task_id"]
+            logger.info("Executing scheduled task #%s", task_id)
+
             try:
-                response = self.jarvis.process_command(task["command"])
-                print(f"[Scheduler] Task #{task['task_id']}: {response}")
-                mark_task_done(self.db_path, task["task_id"])
+                outcome = await self.jarvis.async_process_command_result(
+                    task["command"]
+                )
+
+                if not outcome.success:
+                    mark_task_failed(self.db_path, task_id)
+
+                    logger.warning(
+                        "Task #%s failed: %s",
+                        task_id,
+                        mask_secrets(str(outcome.error or outcome.response)),
+                    )
+                    continue
+
+                response = outcome.response
+
+                mark_task_done(self.db_path, task_id)
+
+                print(f"[Scheduler] Task #{task_id}: {response}")
 
                 if self._on_task_done is not None:
                     try:
                         await self._on_task_done(task, str(response))
                     except Exception:
                         logger.exception("on_task_done callback failed")
-            except Exception as e:
-                logger.exception(f"Task #{task['task_id']} failed: {e}")
+
+            except Exception as error:
+                logger.error(
+                    "Task #%s failed: %s",
+                    task_id,
+                    mask_secrets(str(error)),
+                )
+
+                mark_task_failed(self.db_path, task_id)
