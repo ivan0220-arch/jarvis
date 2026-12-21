@@ -139,7 +139,9 @@ async def test_universal_agent_without_recommender(kb, tools):
             context={},
         ))
 
-        assert result.success is True
+        assert result.success is False
+        assert result.error == "No tool selected"
+        assert result.output["success"] is False
         assert result.output["status"] == "no_tool_selected"
     finally:
         await agent.stop()

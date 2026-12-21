@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from development_manager.agents.base_agent import AgentTask, BaseAgent
+from development_manager.agents.base_agent import AgentTask, AgentResult, BaseAgent
 from development_manager.core.exceptions import AgentError
 from development_manager.core.tool import ToolRegistry, ToolRequest
 
@@ -55,6 +56,22 @@ class UniversalAgent(BaseAgent):
     async def on_stop(self) -> None:
         self._logger.info("%s stopped", self.metadata.name)
 
+    def _build_task_result(
+        self,
+        task: AgentTask,
+        output: Any,
+        started_at: datetime,
+    ) -> AgentResult:
+        result = super()._build_task_result(task, output, started_at)
+
+        if isinstance(output, dict) and output.get("success") is False:
+            result.success = False
+            result.error = str(
+                output.get("error") or "Tool execution failed"
+            )
+
+        return result
+
     async def process_task(self, task: AgentTask) -> Any:
         tool_name = task.context.get("tool", self._default_tool)
         recommended = False
@@ -70,19 +87,22 @@ class UniversalAgent(BaseAgent):
                 "agent": self.metadata.name,
                 "task_id": task.task_id,
                 "status": "no_tool_selected",
+                "success": False,
+                "error": "No tool selected",
                 "available_tools": self._tools.names(),
             }
 
         try:
-            tool = self._tools.get(tool_name)
+            self._tools.get(tool_name)
         except KeyError as exc:
             message = exc.args[0] if exc.args else str(exc)
             return {
                 "agent": self.metadata.name,
                 "task_id": task.task_id,
                 "status": "tool_not_found",
+                "success": False,
                 "tool": tool_name,
-                "error": message,
+                "error": str(exc),
                 "recommended": recommended,
                 "available_tools": self._tools.names(),
             }
@@ -97,7 +117,7 @@ class UniversalAgent(BaseAgent):
             },
         )
 
-        result = await tool.run(request)
+        result = await self._tools.execute(request)
 
         return {
             "agent": self.metadata.name,

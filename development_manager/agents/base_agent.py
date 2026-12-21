@@ -119,13 +119,8 @@ class BaseAgent(BaseComponent):
         try:
             output = await self.process_task(task)
 
-            result = AgentResult(
-                agent_name=self.metadata.name,
-                task_id=task.task_id,
-                success=True,
-                output=output,
-                started_at=started_at,
-                completed_at=datetime.now(timezone.utc),
+            result = self._build_task_result(
+                task, output, started_at
             )
 
         except Exception as exc:
@@ -146,6 +141,21 @@ class BaseAgent(BaseComponent):
 
         self._task_history.append(result)
         return result
+
+    def _build_task_result(
+        self,
+        task: AgentTask,
+        output: Any,
+        started_at: datetime,
+    ) -> AgentResult:
+        return AgentResult(
+            agent_name=self.metadata.name,
+            task_id=task.task_id,
+            success=True,
+            output=output,
+            started_at=started_at,
+            completed_at=datetime.now(timezone.utc),
+        )
 
     @abstractmethod
     async def process_task(self, task: AgentTask) -> Any:

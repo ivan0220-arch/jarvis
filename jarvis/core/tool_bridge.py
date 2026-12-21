@@ -31,7 +31,7 @@ class JarvisToolBridge:
         arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
-            tool = self._tools.get(tool_name)
+            self._tools.get(tool_name)
         except KeyError as exc:
             return {
                 "success": False,
@@ -39,10 +39,10 @@ class JarvisToolBridge:
                 "available_tools": self._tools.names(),
             }
 
-        result = await tool.run(
+        result = await self._tools.execute(
             ToolRequest(
                 name=tool_name,
-                arguments=arguments or {},
+                arguments={} if arguments is None else arguments,
                 context={"source": "jarvis"},
             )
         )

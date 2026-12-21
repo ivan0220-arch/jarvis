@@ -210,14 +210,14 @@ async def get_tools():
 @app.post("/api/tools/{tool_name}")
 async def run_tool(tool_name: str, payload: ToolRunRequest):
     try:
-        tool = tools.get(tool_name)
+        tools.get(tool_name)
     except KeyError:
         raise HTTPException(
             status_code=404,
             detail=f"Tool '{tool_name}' not found",
         )
 
-    result = await tool.run(
+    result = await tools.execute(
         ToolRequest(
             name=tool_name,
             arguments=payload.arguments,

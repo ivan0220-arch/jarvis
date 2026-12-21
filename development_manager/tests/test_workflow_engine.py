@@ -136,3 +136,63 @@ async def test_workflow_dependency_not_met(orchestrator_component):
 
     finally:
         await app.stop()
+
+
+async def test_failed_tool_prevents_dependent_step(
+    orchestrator_component, monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    app = Application()
+    app.registry.register(orchestrator_component)
+    await app.start()
+
+    orchestrator = orchestrator_component.orchestrator
+
+    execute = AsyncMock(wraps=orchestrator.execute_task)
+    monkeypatch.setattr(orchestrator, "execute_task", execute)
+
+    try:
+        engine = WorkflowEngine(
+            orchestrator,
+            timeout_seconds=30.0,
+        )
+
+        workflow = Workflow(
+            workflow_id="WF-TOOL-FAILURE",
+            steps=[
+                WorkflowStep(
+                    agent_name="Architect Agent",
+                    task=AgentTask(
+                        task_id="BAD-001",
+                        description="Run unknown tool",
+                        context={"tool": "nonexistent_test_tool"},
+                    ),
+                ),
+                WorkflowStep(
+                    agent_name="Architect Agent",
+                    task=AgentTask(
+                        task_id="NEXT-001",
+                        description="Dependent task",
+                        context={
+                            "tool": "echo",
+                            "arguments": {"value": "must not run"},
+                        },
+                    ),
+                    depends_on=("BAD-001",),
+                ),
+            ],
+        )
+
+        result = await engine.run(workflow)
+
+        assert result.success is False
+        assert result.error is not None
+        assert "nonexistent_test_tool" in result.error
+        assert "NEXT-001" not in result.results
+
+        execute.assert_awaited_once()
+        assert execute.await_args.args[1].task_id == "BAD-001"
+
+    finally:
+        await app.stop()
