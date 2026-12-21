@@ -1117,3 +1117,424 @@ async def test_window_control_rejects_invalid_action():
     assert result.success is False
     assert "Action must be" in result.error
 
+
+@pytest.mark.asyncio
+async def test_remote_connect_success(monkeypatch):
+    import sys
+    import types
+
+    class FakeSSHClient:
+        def load_system_host_keys(self):
+            pass
+
+        def set_missing_host_key_policy(self, policy):
+            pass
+
+        def connect(self, **kwargs):
+            assert kwargs["hostname"] == "192.168.1.10"
+            assert kwargs["username"] == "admin"
+
+        def close(self):
+            pass
+
+    fake_paramiko = types.ModuleType("paramiko")
+    fake_paramiko.SSHClient = FakeSSHClient
+    fake_paramiko.RejectPolicy = type("RejectPolicy", (), {})
+    monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
+
+    tool = WindowsClientTool()
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_connect",
+            "host": "192.168.1.10",
+            "username": "admin",
+            "password": "test-password",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["connected"] is True
+    assert result.output["host"] == "192.168.1.10"
+    assert result.output["session_id"]
+
+
+@pytest.mark.asyncio
+async def test_remote_connect_rejects_missing_credentials():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_connect",
+            "host": "192.168.1.10",
+            "username": "admin",
+        },
+    ))
+
+    assert result.success is False
+    assert "password or key_filename" in result.error
+
+
+@pytest.mark.asyncio
+async def test_remote_system_info_success(monkeypatch):
+    tool = WindowsClientTool()
+    tool._ssh_clients["test-session"] = object()
+
+    def fake_exec(client, command, timeout):
+        assert command == "hostname; whoami;"
+        return {
+            "stdout": "server\nadmin",
+            "stderr": "",
+            "exit_code": 0,
+        }
+
+    monkeypatch.setattr(tool, "_remote_exec_sync", fake_exec)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_system_info",
+            "session_id": "test-session",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["stdout"] == "server\nadmin"
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    tool._ssh_clients["test-session"] = object()
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    def fake_exec(client, command, timeout):
+        assert command == "uptime"
+        return {"stdout": "up 10 days", "stderr": "", "exit_code": 0}
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(tool, "_remote_exec_sync", fake_exec)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "test-session",
+            "command": "uptime",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["exit_code"] == 0
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    tool._ssh_clients["test-session"] = object()
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "test-session",
+            "command": "reboot",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_disconnect_success(monkeypatch):
+    tool = WindowsClientTool()
+
+    class FakeSSHClient:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    client = FakeSSHClient()
+    tool._ssh_clients["test-session"] = client
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_disconnect",
+            "session_id": "test-session",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["disconnected"] is True
+    assert client.closed is True
+    assert "test-session" not in tool._ssh_clients
+
+@pytest.mark.asyncio
+async def test_remote_connect_success(monkeypatch):
+    import sys
+    import types
+
+    class FakeSSHClient:
+        def load_system_host_keys(self):
+            pass
+
+        def set_missing_host_key_policy(self, policy):
+            pass
+
+        def connect(self, **kwargs):
+            assert kwargs["hostname"] == "192.168.1.10"
+            assert kwargs["username"] == "admin"
+
+        def close(self):
+            pass
+
+    fake_paramiko = types.ModuleType("paramiko")
+    fake_paramiko.SSHClient = FakeSSHClient
+    fake_paramiko.RejectPolicy = type("RejectPolicy", (), {})
+    monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
+
+    tool = WindowsClientTool()
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_connect",
+            "host": "192.168.1.10",
+            "username": "admin",
+            "password": "test-password",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["connected"] is True
+    assert result.output["host"] == "192.168.1.10"
+    assert result.output["session_id"]
+
+
+@pytest.mark.asyncio
+async def test_remote_connect_rejects_missing_credentials():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_connect",
+            "host": "192.168.1.10",
+            "username": "admin",
+        },
+    ))
+
+    assert result.success is False
+    assert "password or key_filename" in result.error
+
+
+@pytest.mark.asyncio
+async def test_remote_system_info_success(monkeypatch):
+    tool = WindowsClientTool()
+    tool._ssh_clients["test-session"] = object()
+
+    def fake_exec(client, command, timeout):
+        assert command == "hostname; whoami;"
+        return {
+            "stdout": "server\nadmin",
+            "stderr": "",
+            "exit_code": 0,
+        }
+
+    monkeypatch.setattr(tool, "_remote_exec_sync", fake_exec)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_system_info",
+            "session_id": "test-session",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["stdout"] == "server\nadmin"
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_approved(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    tool._ssh_clients["test-session"] = object()
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    def fake_exec(client, command, timeout):
+        assert command == "uptime"
+        return {"stdout": "up 10 days", "stderr": "", "exit_code": 0}
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    monkeypatch.setattr(tool, "_remote_exec_sync", fake_exec)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "test-session",
+            "command": "uptime",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["exit_code"] == 0
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_rejected(monkeypatch):
+    approval = ApprovalSystem()
+    tool = WindowsClientTool(approval_system=approval)
+    tool._ssh_clients["test-session"] = object()
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "test-session",
+            "command": "reboot",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_disconnect_success(monkeypatch):
+    tool = WindowsClientTool()
+
+    class FakeSSHClient:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    client = FakeSSHClient()
+    tool._ssh_clients["test-session"] = client
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_disconnect",
+            "session_id": "test-session",
+        },
+    ))
+
+    assert result.success is True
+    assert result.output["disconnected"] is True
+    assert client.closed is True
+    assert "test-session" not in tool._ssh_clients
+
+@pytest.mark.asyncio
+async def test_remote_connect_rejects_invalid_port():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_connect",
+            "host": "192.168.1.10",
+            "username": "admin",
+            "password": "test",
+            "port": 70000,
+        },
+    ))
+
+    assert result.success is False
+    assert "port" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_system_info_missing_session():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_system_info",
+            "session_id": "missing-session",
+        },
+    ))
+
+    assert result.success is False
+    assert "session not found" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_missing_session():
+    tool = WindowsClientTool(approval_system=ApprovalSystem())
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "missing-session",
+            "command": "uptime",
+        },
+    ))
+
+    assert result.success is False
+    assert "session not found" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_rejects_empty_command():
+    tool = WindowsClientTool(approval_system=ApprovalSystem())
+    tool._ssh_clients["test-session"] = object()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "test-session",
+            "command": "   ",
+        },
+    ))
+
+    assert result.success is False
+    assert "command" in result.error.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_execute_requires_approval():
+    tool = WindowsClientTool()
+    tool._ssh_clients["test-session"] = object()
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_execute",
+            "session_id": "test-session",
+            "command": "uptime",
+        },
+    ))
+
+    assert result.success is False
+    assert "ApprovalSystem" in result.error
+
+
+@pytest.mark.asyncio
+async def test_remote_disconnect_missing_session():
+    result = await WindowsClientTool().run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_disconnect",
+            "session_id": "missing-session",
+        },
+    ))
+
+    assert result.success is False
+    assert "session not found" in result.error.lower()

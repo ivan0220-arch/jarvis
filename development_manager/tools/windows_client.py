@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import platform
+import uuid
 import subprocess
 import webbrowser
 from urllib.parse import urlparse
@@ -17,7 +19,7 @@ from development_manager.security.approval_system import (
 
 
 class WindowsClientTool(Tool):
-    """Р вЂР ВµР В·Р С•Р С—Р В°РЎРѓР Р…Р С•Р Вµ РЎС“Р С—РЎР‚Р В°Р Р†Р В»Р ВµР Р…Р С‘Р Вµ Р В»Р С•Р С”Р В°Р В»РЎРЉР Р…РЎвЂ№Р С Windows-Р С”Р С•Р СР С—РЎРЉРЎР‹РЎвЂљР ВµРЎР‚Р С•Р С."""
+    """Р В РІР‚ВР В Р’ВµР В Р’В·Р В РЎвЂўР В РЎвЂ”Р В Р’В°Р РЋР С“Р В Р вЂ¦Р В РЎвЂўР В Р’Вµ Р РЋРЎвЂњР В РЎвЂ”Р РЋР вЂљР В Р’В°Р В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ Р В Р’В»Р В РЎвЂўР В РЎвЂќР В Р’В°Р В Р’В»Р РЋР Р‰Р В Р вЂ¦Р РЋРІР‚в„–Р В РЎВ Windows-Р В РЎвЂќР В РЎвЂўР В РЎВР В РЎвЂ”Р РЋР Р‰Р РЋР вЂ№Р РЋРІР‚С™Р В Р’ВµР РЋР вЂљР В РЎвЂўР В РЎВ."""
 
     name = "windows_client"
 
@@ -26,6 +28,7 @@ class WindowsClientTool(Tool):
         approval_system: ApprovalSystem | None = None,
     ) -> None:
         self.approval_system = approval_system
+        self._ssh_clients = {}
 
     async def run(self, request: ToolRequest) -> ToolResult:
         operation = request.arguments.get("operation")
@@ -55,6 +58,10 @@ class WindowsClientTool(Tool):
             "restart_service": self._restart_service,
             "terminate_process": self._terminate_process,
             "list_directory": self._list_directory,
+            "remote_connect": self._remote_connect,
+            "remote_system_info": self._remote_system_info,
+            "remote_execute": self._remote_execute,
+            "remote_disconnect": self._remote_disconnect,
         }
 
         handler = handlers.get(operation)
@@ -838,6 +845,183 @@ class WindowsClientTool(Tool):
             "success": True,
         })
 
+
+    async def _remote_connect(self, request: ToolRequest) -> ToolResult:
+        import paramiko
+
+        args = request.arguments
+        host = str(args.get("host", "")).strip()
+        username = str(args.get("username", "")).strip()
+        password = args.get("password")
+        key_filename = args.get("key_filename")
+        passphrase = args.get("passphrase")
+        port = args.get("port", 22)
+        timeout = args.get("timeout", 10)
+
+        if not host or not username:
+            return self._error("SSH host and username are required")
+        if not password and not key_filename:
+            return self._error("SSH password or key_filename is required")
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            return self._error("Invalid SSH port")
+        if not isinstance(timeout, (int, float)) or not 1 <= timeout <= 60:
+            return self._error("SSH timeout must be between 1 and 60 seconds")
+
+        client = paramiko.SSHClient()
+        client.load_system_host_keys()
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+
+        try:
+            await asyncio.to_thread(
+                client.connect,
+                hostname=host,
+                port=port,
+                username=username,
+                password=password,
+                key_filename=key_filename,
+                passphrase=passphrase,
+                timeout=timeout,
+                banner_timeout=timeout,
+                auth_timeout=timeout,
+                allow_agent=False,
+                look_for_keys=False,
+            )
+            session_id = str(uuid.uuid4())
+            self._ssh_clients[session_id] = client
+            return self._success({
+                "session_id": session_id,
+                "host": host,
+                "port": port,
+                "username": username,
+                "connected": True,
+            })
+        except Exception as exc:
+            await asyncio.to_thread(client.close)
+            return self._error(f"SSH connection failed: {exc}")
+
+    async def _remote_system_info(self, request: ToolRequest) -> ToolResult:
+        session_id = request.arguments.get("session_id")
+        client = self._ssh_clients.get(session_id)
+        if client is None:
+            return self._error("SSH session not found")
+
+        try:
+            output = await asyncio.to_thread(
+                self._remote_exec_sync,
+                client,
+                "hostname; whoami;",
+                10,
+            )
+            return self._success(output)
+        except Exception as exc:
+            return self._error(f"Remote system info failed: {exc}")
+
+    async def _remote_execute(self, request: ToolRequest) -> ToolResult:
+        session_id = request.arguments.get("session_id")
+        command = request.arguments.get("command")
+        timeout = request.arguments.get("timeout", 30)
+
+        client = self._ssh_clients.get(session_id)
+        if client is None:
+            return self._error("SSH session not found")
+        if not isinstance(command, str) or not command.strip():
+            return self._error("A non-empty command is required")
+        if len(command) > 4096:
+            return self._error("Command exceeds 4096 characters")
+        if not isinstance(timeout, (int, float)) or not 1 <= timeout <= 120:
+            return self._error("Command timeout must be between 1 and 120 seconds")
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required for remote commands")
+
+        decision = await self.approval_system.request(
+            reason=f"Remote SSH command on session {session_id}",
+            step_id=request.context.get("step_id", ""),
+        )
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Remote command was not approved")
+
+        try:
+            output = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._remote_exec_sync,
+                    client,
+                    command,
+                    timeout,
+                ),
+                timeout=timeout + 5,
+            )
+            return self._success(output)
+        except asyncio.TimeoutError:
+            return self._error("Remote command timed out")
+        except Exception as exc:
+            return self._error(f"Remote command failed: {exc}")
+
+    async def _remote_disconnect(self, request: ToolRequest) -> ToolResult:
+        session_id = request.arguments.get("session_id")
+        client = self._ssh_clients.pop(session_id, None)
+        if client is None:
+            return self._error("SSH session not found")
+
+        try:
+            await asyncio.to_thread(client.close)
+            return self._success({
+                "session_id": session_id,
+                "disconnected": True,
+            })
+        except Exception as exc:
+            return self._error(f"SSH disconnect failed: {exc}")
+
+    @staticmethod
+    def _remote_exec_sync(client, command: str, timeout: float) -> dict:
+        import time
+
+        stdin, stdout, stderr = client.exec_command(
+            command,
+            timeout=timeout,
+            get_pty=False,
+        )
+        channel = stdout.channel
+        channel.settimeout(1.0)
+
+        stdout_data = bytearray()
+        stderr_data = bytearray()
+        deadline = time.monotonic() + timeout
+
+        try:
+            while True:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Remote command timed out")
+
+                while channel.recv_ready():
+                    chunk = channel.recv(32768)
+                    if not chunk:
+                        break
+                    stdout_data.extend(chunk)
+
+                while channel.recv_stderr_ready():
+                    chunk = channel.recv_stderr(32768)
+                    if not chunk:
+                        break
+                    stderr_data.extend(chunk)
+
+                if channel.exit_status_ready():
+                    while channel.recv_ready():
+                        stdout_data.extend(channel.recv(32768))
+                    while channel.recv_stderr_ready():
+                        stderr_data.extend(channel.recv_stderr(32768))
+                    break
+
+                time.sleep(0.02)
+
+            exit_code = channel.recv_exit_status()
+            return {
+                "stdout": stdout_data[:65536].decode("utf-8", errors="replace"),
+                "stderr": stderr_data[:65536].decode("utf-8", errors="replace"),
+                "exit_code": exit_code,
+            }
+        finally:
+            channel.close()
+
     def _success(self, output: dict) -> ToolResult:
         return ToolResult(
             tool=self.name,
@@ -851,6 +1035,3 @@ class WindowsClientTool(Tool):
             success=False,
             error=message,
         )
-
-
-
