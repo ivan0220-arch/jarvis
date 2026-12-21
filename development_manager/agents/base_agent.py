@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+from asyncio import Event, current_task
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from development_manager.core.base_component import BaseComponent
-from development_manager.core.contracts import ComponentMetadata
+from development_manager.core.contracts import ComponentMetadata, ComponentState
 from development_manager.core.exceptions import AgentError
 
 
@@ -55,15 +56,64 @@ class BaseAgent(BaseComponent):
 
         self.instructions = instructions
         self._task_history: deque[AgentResult] = deque(maxlen=1000)
+        self._active_task_count = 0
+        self._executing_tasks = {}
+        self._idle = Event()
+        self._idle.set()
 
     @property
     def task_history(self) -> tuple[AgentResult, ...]:
         return tuple(self._task_history)
 
+    @property
+    def active_task_count(self) -> int:
+        return self._active_task_count
+
+    async def stop(self) -> None:
+        if current_task() in self._executing_tasks:
+            raise AgentError("Cannot stop agent from its own active task")
+
+        await super().stop()
+
+    async def _before_stop(self) -> None:
+        await self._idle.wait()
+
     async def execute(self, task: AgentTask) -> AgentResult:
         if not task.description.strip():
             raise AgentError("Task description cannot be empty")
 
+        if self.state != ComponentState.RUNNING:
+            raise AgentError(
+                f"Agent is not running: {self.metadata.name} "
+                f"(state={self.state.value})"
+            )
+
+        running_task = current_task()
+
+        self._active_task_count += 1
+        self._idle.clear()
+
+        self._executing_tasks[running_task] = (
+            self._executing_tasks.get(running_task, 0) + 1
+        )
+
+        try:
+            return await self._execute_task(task)
+
+        finally:
+            self._active_task_count -= 1
+
+            remaining = self._executing_tasks[running_task] - 1
+
+            if remaining:
+                self._executing_tasks[running_task] = remaining
+            else:
+                del self._executing_tasks[running_task]
+
+            if self._active_task_count == 0:
+                self._idle.set()
+
+    async def _execute_task(self, task: AgentTask) -> AgentResult:
         started_at = datetime.now(timezone.utc)
 
         try:

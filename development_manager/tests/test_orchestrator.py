@@ -1,5 +1,5 @@
 import pytest
-
+from development_manager.core.application import Application
 from development_manager.agents.base_agent import AgentTask
 from development_manager.core.exceptions import AgentError
 from development_manager.core.orchestrator import Orchestrator
@@ -78,5 +78,41 @@ async def test_execute_task_returns_agent_result(
         assert result.agent_name == "Architect Agent"
         assert result.started_at is not None
         assert result.completed_at is not None
+    finally:
+        await app.stop()
+@pytest.mark.asyncio
+async def test_orchestrator_executes_tasks_concurrently(
+    orchestrator_component,
+):
+    import asyncio
+
+    app = Application()
+    app.registry.register(orchestrator_component)
+    await app.start()
+
+    try:
+        tasks = [
+            AgentTask(
+                task_id=f"ORCH-PAR-{i:03d}",
+                description="Scan project",
+                context={"arguments": {"root": "."}},
+            )
+            for i in range(5)
+        ]
+
+        results = await asyncio.gather(
+            *(
+                orchestrator_component.orchestrator.execute_task(
+                    "Architect Agent", task
+                )
+                for task in tasks
+            )
+        )
+
+        assert len(results) == 5
+        assert all(result.success for result in results)
+        assert {
+            result.task_id for result in results
+        } == {task.task_id for task in tasks}
     finally:
         await app.stop()

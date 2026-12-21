@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from asyncio import Lock
+from asyncio import CancelledError, Lock
 
 from development_manager.core.contracts import (
     ComponentMetadata,
@@ -105,6 +105,12 @@ class BaseComponent(ABC):
                     ComponentState.READY,
                     ComponentState.RUNNING,
                 }:
+                    try:
+                        await self._before_stop()
+                    except CancelledError:
+                        self._state = previous_state
+                        raise
+
                     await self.on_stop()
 
                 self._state = ComponentState.STOPPED
@@ -131,6 +137,9 @@ class BaseComponent(ABC):
                 else f"Component state: {self._state.value}"
             ),
         )
+
+    async def _before_stop(self) -> None:
+        return None
 
     @abstractmethod
     async def on_initialize(self) -> None:

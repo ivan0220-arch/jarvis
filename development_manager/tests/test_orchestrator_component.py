@@ -76,7 +76,14 @@ async def test_agents_stop_continues_after_agent_stop_failure(
     await app.start()
 
     try:
-        await orchestrator_component.stop()
+        import pytest
+        from development_manager.core.exceptions import ComponentError
+
+        with pytest.raises(ComponentError, match="Failed to stop Orchestrator") as exc_info:
+            await orchestrator_component.stop()
+
+        assert "Architect Agent" in str(exc_info.value.__cause__)
+        assert orchestrator_component.state.value == "failed"
 
         assert failing_agent.state.value == "running"
 

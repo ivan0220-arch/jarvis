@@ -1,4 +1,6 @@
 
+from collections.abc import Callable
+
 from development_manager.agents.agent_registry import AgentRegistry
 from development_manager.agents.base_agent import (
     AgentTask,
@@ -11,14 +13,22 @@ class Orchestrator:
     def __init__(
         self,
         agent_registry: AgentRegistry,
+        accepting_tasks: Callable[[], bool] | None = None,
     ) -> None:
         self.agent_registry = agent_registry
+        self._accepting_tasks = accepting_tasks
 
     async def execute_task(
         self,
         agent_name: str,
         task: AgentTask,
     ) -> AgentResult:
+        if (
+            self._accepting_tasks is not None
+            and not self._accepting_tasks()
+        ):
+            raise AgentError("Orchestrator is not running")
+
         agent = self.agent_registry.get(agent_name)
 
         if agent.state.value != "running":
