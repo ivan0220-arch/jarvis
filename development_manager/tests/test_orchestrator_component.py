@@ -59,3 +59,29 @@ async def test_orchestrator_executes_task(
         ) == 1
     finally:
         await app.stop()
+
+async def test_agents_stop_continues_after_agent_stop_failure(
+    orchestrator_component, agent_registry, monkeypatch
+):
+    failing_agent = agent_registry.get("Architect Agent")
+    original_stop = failing_agent.stop
+
+    async def failing_stop():
+        raise RuntimeError("Simulated stop failure")
+
+    monkeypatch.setattr(failing_agent, "stop", failing_stop)
+
+    app = Application()
+    app.registry.register(orchestrator_component)
+    await app.start()
+
+    try:
+        await orchestrator_component.stop()
+
+        assert failing_agent.state.value == "running"
+
+        for agent in agent_registry:
+            if agent is not failing_agent:
+                assert agent.state.value == "stopped"
+    finally:
+        monkeypatch.setattr(failing_agent, "stop", original_stop)
