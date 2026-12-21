@@ -28,6 +28,8 @@ dependencies = [
     "soundfile>=0.12",
     "faster-whisper>=1.0",
     "pyttsx3>=2.90",
+    "comtypes>=1.4",
+    "pycaw>=20240210",
 ]
 
 [project.optional-dependencies]

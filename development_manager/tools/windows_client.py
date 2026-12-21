@@ -45,6 +45,7 @@ class WindowsClientTool(Tool):
             "lock_screen": self._lock_screen,
             "get_active_window": self._get_active_window,
             "window_control": self._window_control,
+            "audio_control": self._audio_control,
             "keyboard_input": self._keyboard_input,
             "mouse_control": self._mouse_control,
             "monitor_info": self._monitor_info,
@@ -655,6 +656,58 @@ class WindowsClientTool(Tool):
             "entries": entries,
         })
 
+
+    async def _audio_control(self, request: ToolRequest) -> ToolResult:
+        action = request.arguments.get("action")
+
+        if action not in ("get_volume", "set_volume", "mute", "unmute"):
+            return self._error(
+                "Action must be get_volume, set_volume, mute, or unmute"
+            )
+
+        from pycaw.pycaw import AudioUtilities
+
+        device = AudioUtilities.GetSpeakers()
+        volume = device.EndpointVolume
+
+        if action == "get_volume":
+            return self._success({
+                "volume": round(volume.GetMasterVolumeLevelScalar() * 100),
+                "muted": bool(volume.GetMute()),
+            })
+
+        if action == "set_volume":
+            level = request.arguments.get("volume")
+            if (
+                not isinstance(level, (int, float))
+                or isinstance(level, bool)
+                or not 0 <= level <= 100
+            ):
+                return self._error("Volume must be a number from 0 to 100")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Windows audio control: {action}",
+            step_id=request.context.get("step_id", ""),
+        )
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("Audio control was not approved")
+
+        if action == "set_volume":
+            volume.SetMasterVolumeLevelScalar(level / 100, None)
+        elif action == "mute":
+            volume.SetMute(1, None)
+        elif action == "unmute":
+            volume.SetMute(0, None)
+
+        return self._success({
+            "action": action,
+            "volume": round(volume.GetMasterVolumeLevelScalar() * 100),
+            "muted": bool(volume.GetMute()),
+            "success": True,
+        })
 
     async def _window_control(self, request: ToolRequest) -> ToolResult:
         action = request.arguments.get("action")
