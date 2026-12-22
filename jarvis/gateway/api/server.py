@@ -12,6 +12,11 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.encoders import jsonable_encoder
+from development_manager.core.secret_masker import (
+    mask_secrets,
+    mask_sensitive_data,
+)
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -48,6 +53,8 @@ from jarvis.gateway.api.auth import (
     is_auth_disabled,
     check_password,
     get_password,
+    get_session_secret_key,
+    get_session_cookie_secure,
 )
 
 
@@ -58,9 +65,16 @@ if not KB_PATH.exists():
     KB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 kb = KnowledgeBase(KB_PATH)
+approval_system = ApprovalSystem(
+    default_timeout=120.0,
+    auto_approve=False,
+)
+
 tools = ToolRegistry()
-register_all_tools(tools)
-approval_system = ApprovalSystem(default_timeout=120.0)
+register_all_tools(
+    tools,
+    approval_system=approval_system,
+)
 
 login_limiter = RateLimiter(
     max_attempts=5,
@@ -125,9 +139,11 @@ app = FastAPI(title="J.A.R.V.I.S Dashboard", lifespan=lifespan)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("JARVIS_SECRET_KEY", "change-me-in-production"),
+    secret_key=get_session_secret_key(),
     session_cookie="jarvis_session",
     max_age=7 * 24 * 3600,
+    same_site="lax",
+    https_only=get_session_cookie_secure(),
 )
 
 
@@ -152,7 +168,11 @@ async def get_login_page():
 @app.post("/api/auth/login")
 async def login(payload: LoginRequest, request: Request):
     client_ip = request.client.host if request.client else "unknown"
-    allowed, retry_after = login_limiter.check(client_ip)
+
+    allowed, retry_after, authenticated = login_limiter.attempt(
+        client_ip,
+        lambda: check_password(payload.password),
+    )
 
     if not allowed:
         raise HTTPException(
@@ -161,12 +181,14 @@ async def login(payload: LoginRequest, request: Request):
             headers={"Retry-After": str(retry_after)},
         )
 
-    if not check_password(payload.password):
-        login_limiter.record_failure(client_ip)
-        raise HTTPException(status_code=401, detail="Invalid password")
+    if not authenticated:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid password",
+        )
 
-    login_limiter.record_success(client_ip)
     request.session[SESSION_KEY] = True
+
     return {"status": "ok"}
 
 
@@ -192,9 +214,9 @@ async def get_tasks():
             {
                 "task_id": t.task_id,
                 "agent": t.agent,
-                "description": t.description,
+                "description": mask_secrets(t.description),
                 "success": t.success,
-                "error": t.error,
+                "error": mask_secrets(t.error),
                 "created_at": t.created_at.isoformat(),
             }
             for t in tasks
@@ -228,8 +250,8 @@ async def run_tool(tool_name: str, payload: ToolRunRequest):
     return {
         "tool": result.tool,
         "success": result.success,
-        "output": result.output,
-        "error": result.error,
+        "output": mask_sensitive_data(jsonable_encoder(result.output)),
+        "error": mask_secrets(result.error),
     }
 
 
@@ -276,7 +298,7 @@ async def get_approvals():
         "pending": [
             {
                 "request_id": p.request_id,
-                "reason": p.reason,
+                "reason": mask_secrets(p.reason),
                 "step_id": p.step_id,
             }
             for p in pending
@@ -284,8 +306,20 @@ async def get_approvals():
     }
 
 
+def _require_owner_session(request: Request) -> None:
+    if is_auth_disabled():
+        return
+
+    if request.session.get(SESSION_KEY) is not True:
+        raise HTTPException(
+            status_code=403,
+            detail="Owner session required",
+        )
+
+
 @app.post("/api/approvals/{request_id}/grant")
-async def grant_approval(request_id: str):
+async def grant_approval(request_id: str, http_request: Request):
+    _require_owner_session(http_request)
     request = approval_system.get(request_id)
 
     if request is None:
@@ -300,7 +334,11 @@ async def grant_approval(request_id: str):
     if request.decision != previous_decision:
         await wf_app.event_bus.publish(
             Event(
-                name=EventType.APPROVAL_GRANTED.value,
+                name=(
+                    EventType.APPROVAL_GRANTED.value
+                    if request.decision.value == "granted"
+                    else EventType.APPROVAL_REJECTED.value
+                ),
                 payload={
                     "request_id": request_id,
                     "step_id": request.step_id,
@@ -314,7 +352,8 @@ async def grant_approval(request_id: str):
 
 
 @app.post("/api/approvals/{request_id}/reject")
-async def reject_approval(request_id: str):
+async def reject_approval(request_id: str, http_request: Request):
+    _require_owner_session(http_request)
     request = approval_system.get(request_id)
 
     if request is None:
@@ -385,7 +424,7 @@ async def run_demo_workflow():
     )
 
     result = await engine.run(workflow)
-    return result.to_dict()
+    return mask_sensitive_data(jsonable_encoder(result.to_dict()))
 
 
 async def _run_approval_workflow():
@@ -414,7 +453,7 @@ async def _run_approval_workflow():
 
     result = await engine.run(workflow)
     print(
-        f"Workflow finished: success={result.success}, error={result.error}"
+        f"Workflow finished: success={result.success}, error={mask_secrets(result.error)}"
     )
 
 
@@ -436,8 +475,15 @@ async def websocket_events(websocket: WebSocket):
         api_key = websocket.headers.get("x-api-key")
 
         authenticated = bool(session.get(SESSION_KEY))
+
         if api_key:
-            authenticated = get_api_key_store().verify(api_key)
+            client_ip = (
+                websocket.client.host if websocket.client else None
+            )
+            authenticated = get_api_key_store().verify(
+                api_key,
+                client_ip=client_ip,
+            )
 
         if not authenticated:
             await websocket.close(code=1008)
@@ -468,7 +514,7 @@ def _get_jarvis():
     global _jarvis_instance
     if _jarvis_instance is None:
         from jarvis.core.engine import JarvisEngine
-        _jarvis_instance = JarvisEngine()
+        _jarvis_instance = JarvisEngine(tools=tools)
     return _jarvis_instance
 
 
@@ -502,16 +548,16 @@ async def run_command(payload: CommandRequest):
         outcome = await jarvis.async_process_command_result(payload.text)
         return {
             "success": outcome.success,
-            "response": str(outcome.response),
-            "error": outcome.error,
+            "response": mask_secrets(str(outcome.response)),
+            "error": mask_secrets(outcome.error),
             "recognized": outcome.recognized,
             "exit_requested": outcome.exit_requested,
         }
     except Exception as exc:
         return {
             "success": False,
-            "response": str(exc),
-            "error": str(exc),
+            "response": mask_secrets(str(exc)),
+            "error": mask_secrets(str(exc)),
             "recognized": False,
             "exit_requested": False,
         }
@@ -541,7 +587,7 @@ async def get_logs(lines: int = 200):
             "path": str(log_file),
         }
     except Exception as e:
-        return {"logs": [], "count": 0, "error": str(e)}
+        return {"logs": [], "count": 0, "error": mask_secrets(str(e))}
 
 
 @app.get("/api/settings/summary")

@@ -73,3 +73,158 @@ def test_logging_filter_masks_record():
         assert "sk-***" in records[0]
     finally:
         log.removeHandler(handler)
+
+def test_mask_lowercase_bearer():
+    secret = "private-token-1234567890"
+
+    result = mask_secrets(f"authorization: bearer {secret}")
+
+    assert secret not in result
+
+
+def test_mask_generic_api_key_header():
+    secret = "custom-api-secret-1234567890"
+
+    result = mask_secrets(f"X-API-Key: {secret}")
+
+    assert secret not in result
+
+
+def test_mask_json_password_with_spaces():
+    secret = "my private password"
+
+    result = mask_secrets(
+        '{"password": "' + secret + '"}'
+    )
+
+    assert secret not in result
+    assert "private password" not in result
+    assert "***" in result
+
+
+def test_logging_filter_masks_formatted_password():
+    secret = "private-password-123"
+
+    record = logging.LogRecord(
+        "test",
+        logging.INFO,
+        __file__,
+        1,
+        "password=%s",
+        (secret,),
+        None,
+    )
+
+    assert SecretMaskFilter().filter(record) is True
+
+    result = record.getMessage()
+
+    assert secret not in result
+    assert "***" in result
+
+
+def test_logging_filter_masks_structured_password():
+    secret = "private password in dictionary"
+
+    record = logging.LogRecord(
+        "test",
+        logging.INFO,
+        __file__,
+        1,
+        "payload=%s",
+        ({"password": secret},),
+        None,
+    )
+
+    assert SecretMaskFilter().filter(record) is True
+
+    result = record.getMessage()
+
+    assert secret not in result
+    assert "***" in result
+
+
+def test_filter_masks_exception_traceback():
+    import sys
+
+    secret = "private-exception-secret-123"
+
+    try:
+        raise RuntimeError(f"X-API-Key: {secret}")
+    except RuntimeError:
+        record = logging.LogRecord(
+            "test",
+            logging.ERROR,
+            __file__,
+            1,
+            "Operation failed",
+            (),
+            sys.exc_info(),
+        )
+
+    SecretMaskFilter().filter(record)
+
+    result = logging.Formatter().format(record)
+
+    assert secret not in result
+    assert "RuntimeError" in result
+    assert "***" in result
+
+
+def test_filter_masks_cached_exception():
+    secret = "private-cached-secret-123"
+
+    record = logging.LogRecord(
+        "test", logging.ERROR, __file__, 1, "Error", (), None
+    )
+
+    record.exc_text = f"RuntimeError: password={secret}"
+
+    SecretMaskFilter().filter(record)
+
+    result = logging.Formatter().format(record)
+
+    assert secret not in result
+    assert "***" in result
+
+
+def test_filter_masks_stack_info():
+    secret = "private-stack-secret-123"
+
+    record = logging.LogRecord(
+        "test", logging.ERROR, __file__, 1, "Error", (), None
+    )
+
+    record.stack_info = f"Stack info: password={secret}"
+
+    SecretMaskFilter().filter(record)
+
+    assert secret not in logging.Formatter().format(record)
+
+
+def test_filter_failure_does_not_leak_metadata(monkeypatch):
+    from development_manager.core import secret_masker
+
+    secret = "private-masking-failure-123"
+
+    def broken_mask(_):
+        raise RuntimeError("Masking failed")
+
+    monkeypatch.setattr(secret_masker, "mask_secrets", broken_mask)
+
+    record = logging.LogRecord(
+        "test",
+        logging.ERROR,
+        __file__,
+        1,
+        f"password={secret}",
+        (),
+        None,
+    )
+
+    record.exc_text = f"password={secret}"
+    record.stack_info = f"password={secret}"
+
+    SecretMaskFilter().filter(record)
+
+    assert secret not in logging.Formatter().format(record)

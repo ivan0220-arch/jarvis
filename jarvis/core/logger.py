@@ -1,7 +1,10 @@
 import logging
 from pathlib import Path
 
-from development_manager.core.secret_masker import SecretMaskFilter
+from development_manager.core.secret_masker import (
+    SecretMaskFilter,
+    mask_secrets,
+)
 
 
 class JarvisLogger:
@@ -30,6 +33,13 @@ class JarvisLogger:
             handler.addFilter(SecretMaskFilter())
             self.logger.addHandler(handler)
 
+        for handler in self.logger.handlers:
+            if not any(
+                isinstance(item, SecretMaskFilter)
+                for item in handler.filters
+            ):
+                handler.addFilter(SecretMaskFilter())
+
     def info(self, message):
         self.logger.info(message)
 
@@ -49,4 +59,5 @@ class JarvisLogger:
         if not self.log_file.exists():
             return "Журнал пока пуст."
 
-        return self.log_file.read_text(encoding="utf-8")
+        content = self.log_file.read_text(encoding="utf-8")
+        return mask_secrets(content)

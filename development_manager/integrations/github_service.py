@@ -1,7 +1,11 @@
-﻿
+
 from __future__ import annotations
 
+import re
+
 import httpx
+
+from development_manager.core.secret_masker import mask_secrets
 
 from development_manager.integrations.github_config import GitHubConfig
 
@@ -21,15 +25,67 @@ class GitHubService:
         self.config = config or GitHubConfig()
         self.timeout = timeout
 
+    def _validated_token(self) -> str:
+        token = self.config.token
+
+        if (
+            not isinstance(token, str)
+            or not token
+            or any(
+                not 33 <= ord(char) <= 126
+                for char in token
+            )
+        ):
+            raise GitHubServiceError(
+                "GitHub token is missing or invalid"
+            )
+
+        return token
+
+    def _build_url(self, endpoint: str) -> str:
+        owner = self.config.owner
+        repository = self.config.repository
+
+        if (
+            not isinstance(owner, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", owner)
+        ):
+            raise GitHubServiceError("Invalid repository owner")
+
+        if (
+            not isinstance(repository, str)
+            or repository in {".", ".."}
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+", repository)
+        ):
+            raise GitHubServiceError("Invalid repository name")
+
+        return f"{self.API_URL}/repos/{owner}/{repository}/{endpoint}"
+
     def _headers(
         self,
         accept: str = "application/vnd.github+json",
     ) -> dict[str, str]:
+        token = self._validated_token()
+
         return {
             "Accept": accept,
-            "Authorization": f"Bearer {self.config.token}",
+            "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28",
         }
+
+    @staticmethod
+    def _safe_error(message: object, token: str) -> str:
+        if not isinstance(message, str):
+            return "GitHub API error"
+
+        try:
+            if token:
+                message = message.replace(token, "***")
+
+            return mask_secrets(message)[:500]
+
+        except Exception:
+            return "GitHub API error"
 
     def _request(
         self,
@@ -39,42 +95,43 @@ class GitHubService:
         json: dict | None = None,
         accept: str = "application/vnd.github+json",
     ) -> dict | list:
-        if not self.config.token:
-            raise GitHubServiceError(
-                "GitHub token is not configured"
-            )
-
-        url = (
-            f"{self.API_URL}/repos/"
-            f"{self.config.full_name}/{endpoint}"
-        )
+        url = self._build_url(endpoint)
+        headers = self._headers(accept)
+        token = headers["Authorization"].removeprefix("Bearer ")
 
         try:
             response = httpx.request(
                 method,
                 url,
-                headers=self._headers(accept),
+                headers=headers,
                 json=json,
                 timeout=self.timeout,
             )
-        except httpx.TimeoutException as exc:
+
+        except httpx.TimeoutException:
             raise GitHubServiceError(
                 "GitHub API request timed out"
-            ) from exc
-        except httpx.HTTPError as exc:
+            ) from None
+
+        except httpx.HTTPError:
             raise GitHubServiceError(
                 "GitHub API connection failed"
-            ) from exc
+            ) from None
 
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
+            message = "GitHub API error"
+
             try:
                 payload = response.json()
-                message = payload.get(
-                    "message",
-                    "GitHub API error",
-                )
+
+                if isinstance(payload, dict):
+                    message = self._safe_error(
+                        payload.get("message"),
+                        token,
+                    )
+
             except ValueError:
-                message = "GitHub API error"
+                pass
 
             raise GitHubServiceError(
                 f"GitHub API returned {response.status_code}: {message}"
@@ -84,11 +141,19 @@ class GitHubService:
             return {}
 
         try:
-            return response.json()
-        except ValueError as exc:
+            result = response.json()
+
+        except ValueError:
             raise GitHubServiceError(
                 "GitHub API returned invalid JSON"
-            ) from exc
+            ) from None
+
+        if not isinstance(result, (dict, list)):
+            raise GitHubServiceError(
+                "Unexpected GitHub API response"
+            )
+
+        return result
 
     def create_pull_request(
         self,
@@ -155,7 +220,7 @@ class GitHubService:
         self,
         state: str = "open",
     ) -> list[dict]:
-        if state not in {"open", "closed", "all"}:
+        if not isinstance(state, str) or state not in {"open", "closed", "all"}:
             raise GitHubServiceError(
                 "Invalid pull request state"
             )
@@ -175,15 +240,7 @@ class GitHubService:
     def get_pull_request_diff(self, number: int) -> str:
         self._validate_pr_number(number)
 
-        if not self.config.token:
-            raise GitHubServiceError(
-                "GitHub token is not configured"
-            )
-
-        url = (
-            f"{self.API_URL}/repos/"
-            f"{self.config.full_name}/pulls/{number}"
-        )
+        url = self._build_url(f"pulls/{number}")
 
         try:
             response = httpx.get(
@@ -193,16 +250,18 @@ class GitHubService:
                 ),
                 timeout=self.timeout,
             )
-        except httpx.TimeoutException as exc:
+
+        except httpx.TimeoutException:
             raise GitHubServiceError(
                 "GitHub API request timed out"
-            ) from exc
-        except httpx.HTTPError as exc:
+            ) from None
+
+        except httpx.HTTPError:
             raise GitHubServiceError(
                 "GitHub API connection failed"
-            ) from exc
+            ) from None
 
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             raise GitHubServiceError(
                 f"GitHub API returned {response.status_code}"
             )
@@ -224,16 +283,41 @@ class GitHubService:
 
         return result
 
-    def get_pull_request_checks(self, number: int) -> dict:
+    @staticmethod
+    def _extract_head_sha(pull_request: dict) -> str:
+        head = pull_request.get("head")
+
+        if not isinstance(head, dict):
+            raise GitHubServiceError(
+                "Invalid pull request head"
+            )
+
+        sha = head.get("sha")
+
+        if (
+            not isinstance(sha, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{40}", sha)
+        ):
+            raise GitHubServiceError(
+                "Invalid or missing pull request head SHA"
+            )
+
+        return sha
+
+    def get_pull_request_checks(
+        self,
+        number: int,
+        *,
+        expected_sha: str | None = None,
+    ) -> dict:
         self._validate_pr_number(number)
 
         pull_request = self.get_pull_request(number)
-        head = pull_request.get("head", {})
-        sha = head.get("sha")
+        sha = self._extract_head_sha(pull_request)
 
-        if not isinstance(sha, str) or not sha.strip():
+        if expected_sha is not None and sha != expected_sha:
             raise GitHubServiceError(
-                "Pull request head SHA is missing"
+                "Pull request head SHA has changed"
             )
 
         result = self._request(
@@ -248,13 +332,24 @@ class GitHubService:
 
         return result
 
-    def validate_pull_request_checks(self, number: int) -> bool:
-        checks = self.get_pull_request_checks(number)
+    def validate_pull_request_checks(
+        self,
+        number: int,
+        *,
+        expected_sha: str | None = None,
+    ) -> bool:
+        if expected_sha is None:
+            checks = self.get_pull_request_checks(number)
+        else:
+            checks = self.get_pull_request_checks(
+                number,
+                expected_sha=expected_sha,
+            )
 
         total_count = checks.get("total_count", 0)
         check_runs = checks.get("check_runs", [])
 
-        if not isinstance(total_count, int) or total_count <= 0:
+        if type(total_count) is not int or total_count <= 0:
             return False
 
         if not isinstance(check_runs, list) or not check_runs:
@@ -284,10 +379,25 @@ class GitHubService:
             )
 
         return result
-    def validate_pull_request_reviews(self, number: int) -> bool:
+    def validate_pull_request_reviews(
+        self,
+        number: int,
+        *,
+        expected_sha: str | None = None,
+    ) -> bool:
+        if expected_sha is not None and (
+            not isinstance(expected_sha, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{40}", expected_sha)
+        ):
+            return False
+
         reviews = self.get_pull_request_reviews(number)
 
-        if not reviews:
+        if (
+            not isinstance(reviews, list)
+            or not reviews
+            or len(reviews) >= 100
+        ):
             return False
 
         latest_reviews = {}
@@ -304,32 +414,59 @@ class GitHubService:
 
             login = user.get("login")
 
-            if not isinstance(login, str) or not login:
+            if (
+                not isinstance(login, str)
+                or not login.strip()
+                or login != login.strip()
+            ):
                 return False
 
-            latest_reviews[login] = state
+            if not isinstance(state, str):
+                return False
+
+            if state in {"COMMENTED", "PENDING"}:
+                continue
+
+            if state not in {
+                "APPROVED",
+                "CHANGES_REQUESTED",
+                "DISMISSED",
+            }:
+                return False
+
+            latest_reviews[login.casefold()] = (
+                state,
+                review.get("commit_id"),
+            )
 
         if any(
             state == "CHANGES_REQUESTED"
-            for state in latest_reviews.values()
+            for state, sha in latest_reviews.values()
         ):
             return False
 
         return any(
             state == "APPROVED"
-            for state in latest_reviews.values()
+            and (
+                expected_sha is None
+                or sha == expected_sha
+            )
+            for state, sha in latest_reviews.values()
         )
 
-   
-    
     def merge_pull_request(
         self,
         number: int,
         merge_method: str = "squash",
+        *,
+        expected_sha: str | None = None,
     ) -> dict:
         self._validate_pr_number(number)
 
-        if merge_method not in {"merge", "squash", "rebase"}:
+        if (
+            not isinstance(merge_method, str)
+            or merge_method not in {"merge", "squash", "rebase"}
+        ):
             raise GitHubServiceError("Invalid merge method")
 
         pull_request = self.get_pull_request(number)
@@ -337,13 +474,26 @@ class GitHubService:
         if pull_request.get("state") != "open":
             raise GitHubServiceError("Pull request is not open")
 
-        if not self.validate_pull_request_checks(number):
+        sha = self._extract_head_sha(pull_request)
+
+        if expected_sha is not None and sha != expected_sha:
+            raise GitHubServiceError(
+                "Pull request head SHA has changed"
+            )
+
+        if not self.validate_pull_request_checks(
+            number,
+            expected_sha=sha,
+        ):
             raise GitHubServiceError(
                 f"Cannot merge PR #{number}: "
                 "CI checks are missing, pending, or unsuccessful"
             )
 
-        if not self.validate_pull_request_reviews(number):
+        if not self.validate_pull_request_reviews(
+            number,
+            expected_sha=sha,
+        ):
             raise GitHubServiceError(
                 f"Cannot merge PR #{number}: "
                 "required approval review is missing or changes were requested"
@@ -354,6 +504,7 @@ class GitHubService:
             f"pulls/{number}/merge",
             json={
                 "merge_method": merge_method,
+                "sha": sha,
             },
         )
 
@@ -362,7 +513,10 @@ class GitHubService:
 
         if result.get("merged") is not True:
             raise GitHubServiceError(
-                result.get("message", "Pull request merge failed")
+                self._safe_error(
+                    result.get("message", "Pull request merge failed"),
+                    self.config.token,
+                )
             )
 
         return result

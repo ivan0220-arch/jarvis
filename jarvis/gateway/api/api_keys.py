@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from ipaddress import ip_address
 import secrets
 import sqlite3
 from contextlib import closing
@@ -20,10 +21,30 @@ def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _normalize_ip(value: str) -> str:
+    if not isinstance(value, str) or "%" in value:
+        raise ValueError("Invalid IP address")
+
+    return str(ip_address(value.strip()))
+
+
 def _parse_ips(raw: str | None) -> list[str]:
-    if not raw:
+    if raw is None:
         return []
-    return [ip.strip() for ip in raw.split(",") if ip.strip()]
+
+    if not isinstance(raw, str):
+        raise ValueError("allowed_ips must be a string or None")
+
+    ips = [
+        _normalize_ip(ip)
+        for ip in raw.split(",")
+        if ip.strip()
+    ]
+
+    if not ips:
+        raise ValueError("allowed_ips must not be empty")
+
+    return ips
 
 
 class ApiKeyStore:
@@ -39,24 +60,38 @@ class ApiKeyStore:
 
     def _init_schema(self) -> None:
         with closing(self._connect()) as conn:
-            conn.executescript("""
+            conn.execute("BEGIN IMMEDIATE")
+
+            conn.execute("""
                 CREATE TABLE IF NOT EXISTS api_keys (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL UNIQUE,
                     key_hash TEXT NOT NULL UNIQUE,
                     created_at TEXT NOT NULL,
                     last_used_at TEXT,
-                    revoked INTEGER NOT NULL DEFAULT 0
-                );
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    expires_at TEXT,
+                    allowed_ips TEXT
+                )
             """)
+
             cols = {
                 row["name"]
-                for row in conn.execute("PRAGMA table_info(api_keys)").fetchall()
+                for row in conn.execute(
+                    "PRAGMA table_info(api_keys)"
+                ).fetchall()
             }
+
             if "expires_at" not in cols:
-                conn.execute("ALTER TABLE api_keys ADD COLUMN expires_at TEXT")
+                conn.execute(
+                    "ALTER TABLE api_keys ADD COLUMN expires_at TEXT"
+                )
+
             if "allowed_ips" not in cols:
-                conn.execute("ALTER TABLE api_keys ADD COLUMN allowed_ips TEXT")
+                conn.execute(
+                    "ALTER TABLE api_keys ADD COLUMN allowed_ips TEXT"
+                )
+
             conn.commit()
 
     def create(
@@ -70,22 +105,33 @@ class ApiKeyStore:
         - ttl_days: None — бессрочный, N — действует N дней
         - allowed_ips: None — с любого IP, "1.2.3.4,5.6.7.8" — только с этих
         """
-        if ttl_days is not None and ttl_days < 1:
-            raise ValueError("ttl_days must be >= 1 or None")
+        if ttl_days is not None:
+            if (
+                isinstance(ttl_days, bool)
+                or not isinstance(ttl_days, int)
+                or ttl_days < 1
+            ):
+                raise ValueError(
+                    "ttl_days must be a positive integer or None"
+                )
 
         raw = KEY_PREFIX + secrets.token_urlsafe(32)
         key_hash = _hash_key(raw)
-        created_at = _now_utc().isoformat()
+        now = _now_utc()
+        created_at = now.isoformat()
 
         expires_at = None
         if ttl_days is not None:
-            expires_at = (_now_utc() + timedelta(days=ttl_days)).isoformat()
+            try:
+                expires_at = (now + timedelta(days=ttl_days)).isoformat()
+            except OverflowError:
+                raise ValueError(
+                    "ttl_days exceeds supported date range"
+                ) from None
 
         normalized_ips = None
-        if allowed_ips:
-            ips = _parse_ips(allowed_ips)
-            if ips:
-                normalized_ips = ",".join(ips)
+        if allowed_ips is not None:
+            normalized_ips = ",".join(_parse_ips(allowed_ips))
 
         with closing(self._connect()) as conn:
             conn.execute(
@@ -120,26 +166,33 @@ class ApiKeyStore:
                     expires_dt = datetime.fromisoformat(expires_at)
                     if expires_dt.tzinfo is None:
                         expires_dt = expires_dt.replace(tzinfo=timezone.utc)
-                    if _now_utc() > expires_dt:
+                    if _now_utc() >= expires_dt:
                         return False
                 except ValueError:
                     return False
 
             allowed_raw = row["allowed_ips"]
-            if allowed_raw:
-                ips = _parse_ips(allowed_raw)
-                if not client_ip:
-                    return False
-                if client_ip not in ips:
+            if allowed_raw is not None:
+                if client_ip is None:
                     return False
 
-            conn.execute(
-                "UPDATE api_keys SET last_used_at = ? WHERE id = ?",
+                try:
+                    ips = _parse_ips(allowed_raw)
+                    normalized_client = _normalize_ip(client_ip)
+                except ValueError:
+                    return False
+
+                if normalized_client not in ips:
+                    return False
+
+            cursor = conn.execute(
+                "UPDATE api_keys SET last_used_at = ? "
+                "WHERE id = ? AND revoked = 0",
                 (_now_utc().isoformat(), row["id"]),
             )
             conn.commit()
 
-        return True
+            return cursor.rowcount == 1
 
     def list_keys(self) -> list[dict]:
         with closing(self._connect()) as conn:

@@ -10,6 +10,7 @@ from development_manager.core.events import Event
 from development_manager.core.event_types import EventType
 from development_manager.core.contracts import HealthStatus
 from development_manager.core.exceptions import ComponentError
+from development_manager.core.logging_config import setup_logging
 
 
 class Application:
@@ -63,6 +64,8 @@ class Application:
     async def initialize(self) -> None:
         if self._initialized:
             return
+
+        setup_logging()
 
         self.logger.info("Initializing application")
 

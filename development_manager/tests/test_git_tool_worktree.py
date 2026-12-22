@@ -1,4 +1,4 @@
-﻿import subprocess
+import subprocess
 import pytest
 
 from development_manager.core.tool import ToolRequest
@@ -39,8 +39,8 @@ async def test_list_worktrees(git_repo):
 
 
 @pytest.mark.asyncio
-async def test_create_worktree(git_repo):
-    tool = GitTool(str(git_repo))
+async def test_create_worktree(git_repo, approval_auto):
+    tool = GitTool(str(git_repo), approval_system=approval_auto)
     target = git_repo / ".worktrees" / "agent-test"
 
     result = await tool.run(ToolRequest(

@@ -7,6 +7,9 @@ import subprocess
 import webbrowser
 from urllib.parse import urlparse
 from pathlib import Path
+from os import scandir
+
+from development_manager.security.path_policy import FileAccessPolicy
 
 import psutil
 from PIL import ImageGrab
@@ -26,7 +29,22 @@ class WindowsClientTool(Tool):
     def __init__(
         self,
         approval_system: ApprovalSystem | None = None,
+        *,
+        policy: FileAccessPolicy | None = None,
+        max_directory_entries: int = 1000,
     ) -> None:
+        if (
+            type(max_directory_entries) is not int
+            or max_directory_entries < 1
+        ):
+            raise ValueError("Invalid max_directory_entries")
+
+        self.policy = (
+            policy if policy is not None
+            else FileAccessPolicy(Path.cwd())
+        )
+        self.max_directory_entries = max_directory_entries
+        self._screenshot_workspace = self.policy.resolve_read_path(".")
         self.approval_system = approval_system
         self._ssh_clients = {}
 
@@ -257,11 +275,65 @@ class WindowsClientTool(Tool):
             "opened": True,
         })
 
-    async def _take_screenshot(self, request: ToolRequest) -> ToolResult:
+    async def _take_screenshot(
+        self,
+        request: ToolRequest,
+    ) -> ToolResult:
+        from pathlib import PureWindowsPath
+
         filename = request.arguments.get("filename", "screenshot.png")
 
-        if not isinstance(filename, str) or not filename.strip():
-            return self._error("A valid 'filename' is required")
+        if not isinstance(filename, str) or not filename:
+            return self._error("A valid filename is required")
+
+        if (
+            len(filename) > 128
+            or filename != filename.strip()
+            or filename.startswith(".")
+            or any(
+                char in '<>:"/\\|?*' or ord(char) < 32 or ord(char) == 127
+                for char in filename
+            )
+            or Path(filename).suffix.casefold() != ".png"
+            or PureWindowsPath(filename).is_reserved()
+        ):
+            return self._error("Invalid screenshot filename")
+
+        root = self._screenshot_workspace
+        project_dir = root / "development_manager"
+        storage_dir = project_dir / "storage"
+        sandbox = storage_dir / "screenshots"
+        path = sandbox / filename
+
+        def validate_destination():
+            if not root.is_dir():
+                raise ValueError("Screenshot workspace is unavailable")
+
+            for directory in (
+                root,
+                project_dir,
+                storage_dir,
+                sandbox,
+            ):
+                if directory.is_symlink() or directory.is_junction():
+                    raise ValueError("Screenshot directory link is forbidden")
+
+                if directory.exists() and not directory.is_dir():
+                    raise ValueError("Invalid screenshot directory")
+
+                if directory.resolve() != directory:
+                    raise ValueError("Screenshot directory was redirected")
+
+            if path.exists() or path.is_symlink() or path.is_junction():
+                raise ValueError("Screenshot destination already exists")
+
+            if not path.resolve().is_relative_to(sandbox):
+                raise ValueError("Path is outside screenshot sandbox")
+
+        try:
+            validate_destination()
+        except (ValueError, OSError) as exc:
+            return self._error(str(exc))
 
         if self.approval_system is None:
             return self._error("ApprovalSystem is required")
@@ -274,18 +346,26 @@ class WindowsClientTool(Tool):
         if decision != ApprovalDecision.GRANTED:
             return self._error("Screenshot capture was not approved")
 
-        sandbox = Path(
-            "development_manager/storage/screenshots"
-        ).resolve()
-        path = (sandbox / filename).resolve()
+        try:
+            validate_destination()
 
-        if not path.is_relative_to(sandbox):
-            return self._error("Path is outside the screenshot sandbox")
+            sandbox.mkdir(parents=True, exist_ok=True)
 
-        sandbox.mkdir(parents=True, exist_ok=True)
+            validate_destination()
 
-        image = ImageGrab.grab()
-        image.save(path)
+            stream = path.open("xb")
+
+            try:
+                with stream:
+                    image = ImageGrab.grab()
+                    image.save(stream, format="PNG")
+
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
+
+        except (ValueError, OSError) as exc:
+            return self._error(str(exc))
 
         return self._success({
             "path": str(path),
@@ -658,7 +738,7 @@ class WindowsClientTool(Tool):
     ) -> ToolResult:
         pid = request.arguments.get("pid")
 
-        if not isinstance(pid, int) or pid <= 0:
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
             return self._error("A valid positive integer 'pid' is required")
 
         if self.approval_system is None:
@@ -689,19 +769,46 @@ class WindowsClientTool(Tool):
         if not raw_path:
             return self._error("Argument 'path' is required")
 
-        path = Path(raw_path).expanduser().resolve()
+        try:
+            path = self.policy.resolve_read_path(raw_path)
 
-        if not path.is_dir():
-            return self._error(f"Directory not found: {path}")
+            if not path.is_dir():
+                return self._error("Path is not a directory")
 
-        entries = [
-            {
-                "name": item.name,
-                "is_directory": item.is_dir(),
-                "is_file": item.is_file(),
-            }
-            for item in path.iterdir()
-        ]
+            entries = []
+            visited = 0
+
+            with scandir(path) as items:
+                for entry in items:
+                    visited += 1
+
+                    if visited > self.max_directory_entries:
+                        return self._error(
+                            "Directory entries limit exceeded"
+                        )
+
+                    item = Path(entry.path)
+
+                    if entry.is_symlink() or item.is_junction():
+                        continue
+
+                    try:
+                        self.policy.resolve_read_path(item)
+                    except (PermissionError, FileNotFoundError, ValueError):
+                        continue
+
+                    entries.append({
+                        "name": entry.name,
+                        "is_directory": entry.is_dir(
+                            follow_symlinks=False
+                        ),
+                        "is_file": entry.is_file(
+                            follow_symlinks=False
+                        ),
+                    })
+
+        except (ValueError, OSError) as exc:
+            return self._error(str(exc))
 
         return self._success({
             "path": str(path),
@@ -866,6 +973,17 @@ class WindowsClientTool(Tool):
             return self._error("Invalid SSH port")
         if not isinstance(timeout, (int, float)) or not 1 <= timeout <= 60:
             return self._error("SSH timeout must be between 1 and 60 seconds")
+
+        if self.approval_system is None:
+            return self._error("ApprovalSystem is required")
+
+        decision = await self.approval_system.request(
+            reason=f"Connect to remote SSH host {host}:{port} as {username}",
+            step_id=request.context.get("step_id", ""),
+        )
+
+        if decision != ApprovalDecision.GRANTED:
+            return self._error("SSH connection was not approved")
 
         client = paramiko.SSHClient()
         client.load_system_host_keys()

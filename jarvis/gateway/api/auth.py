@@ -13,6 +13,32 @@ from jarvis.gateway.api.api_keys import get_api_key_store
 SESSION_KEY = "authenticated"
 PUBLIC_PATHS = {"/login", "/api/auth/login"}
 
+def get_session_secret_key() -> str:
+    secret_key = os.getenv("JARVIS_SECRET_KEY", "")
+    normalized = secret_key.strip().casefold()
+
+    insecure_keys = {
+        "",
+        "change-me-in-production",
+        "generate_with_python_secrets",
+    }
+
+    if normalized in insecure_keys:
+        raise RuntimeError(
+            "JARVIS_SECRET_KEY must be configured securely"
+        )
+
+    return secret_key
+
+def get_session_cookie_secure() -> bool:
+    value = os.getenv("JARVIS_COOKIE_SECURE", "1")
+
+    if value not in ("0", "1"):
+        raise RuntimeError(
+            "JARVIS_COOKIE_SECURE must be 0 or 1"
+        )
+
+    return value == "1"
 
 def get_password() -> str:
     return os.getenv("JARVIS_PASSWORD", "")
@@ -24,10 +50,14 @@ def is_auth_disabled() -> bool:
 
 def check_password(candidate: str) -> bool:
     expected = get_password()
+
     if not expected:
         return False
-    return secrets.compare_digest(candidate, expected)
 
+    return secrets.compare_digest(
+        candidate.encode("utf-8"),
+        expected.encode("utf-8"),
+    )
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):

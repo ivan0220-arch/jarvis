@@ -1,4 +1,4 @@
-﻿import platform
+import platform
 from pathlib import Path
 
 import pytest
@@ -61,6 +61,7 @@ async def test_services(windows_tool):
 
 @pytest.mark.asyncio
 async def test_list_directory(windows_tool, tmp_path):
+    windows_tool.policy = FileAccessPolicy(tmp_path)
     (tmp_path / "test.txt").write_text("test", encoding="utf-8")
 
     result = await windows_tool.run(ToolRequest(
@@ -441,6 +442,7 @@ async def test_open_url_rejects_invalid_url(windows_tool):
 async def test_take_screenshot_approved(monkeypatch, tmp_path):
     from PIL import Image
 
+    monkeypatch.chdir(tmp_path)
     approval = ApprovalSystem()
     tool = WindowsClientTool(approval_system=approval)
 
@@ -451,8 +453,8 @@ async def test_take_screenshot_approved(monkeypatch, tmp_path):
         width = 1920
         height = 1080
 
-        def save(self, path):
-            Path(path).write_bytes(b"fake-image")
+        def save(self, destination, **kwargs):
+            destination.write(b"fake-image")
 
     monkeypatch.setattr(approval, "request", grant_request)
     monkeypatch.setattr(
@@ -460,7 +462,6 @@ async def test_take_screenshot_approved(monkeypatch, tmp_path):
         lambda: FakeImage(),
     )
 
-    monkeypatch.chdir(tmp_path)
 
     result = await tool.run(ToolRequest(
         name="windows_client",
@@ -1142,7 +1143,13 @@ async def test_remote_connect_success(monkeypatch):
     fake_paramiko.RejectPolicy = type("RejectPolicy", (), {})
     monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
 
-    tool = WindowsClientTool()
+    approval = ApprovalSystem()
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    tool = WindowsClientTool(approval_system=approval)
     result = await tool.run(ToolRequest(
         name="windows_client",
         arguments={
@@ -1157,6 +1164,54 @@ async def test_remote_connect_success(monkeypatch):
     assert result.output["connected"] is True
     assert result.output["host"] == "192.168.1.10"
     assert result.output["session_id"]
+
+
+@pytest.mark.asyncio
+async def test_remote_connect_rejected_without_connection(monkeypatch):
+    import sys
+    import types
+
+    connection_attempts = []
+
+    class FakeSSHClient:
+        def load_system_host_keys(self):
+            pass
+
+        def set_missing_host_key_policy(self, policy):
+            pass
+
+        def connect(self, **kwargs):
+            connection_attempts.append(kwargs)
+
+        def close(self):
+            pass
+
+    fake_paramiko = types.ModuleType("paramiko")
+    fake_paramiko.SSHClient = FakeSSHClient
+    fake_paramiko.RejectPolicy = type("RejectPolicy", (), {})
+    monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
+
+    approval = ApprovalSystem()
+
+    async def reject_request(**kwargs):
+        return ApprovalDecision.REJECTED
+
+    monkeypatch.setattr(approval, "request", reject_request)
+    tool = WindowsClientTool(approval_system=approval)
+
+    result = await tool.run(ToolRequest(
+        name="windows_client",
+        arguments={
+            "operation": "remote_connect",
+            "host": "192.168.1.10",
+            "username": "admin",
+            "password": "test-password",
+        },
+    ))
+
+    assert result.success is False
+    assert "not approved" in result.error
+    assert connection_attempts == []
 
 
 @pytest.mark.asyncio
@@ -1304,7 +1359,13 @@ async def test_remote_connect_success(monkeypatch):
     fake_paramiko.RejectPolicy = type("RejectPolicy", (), {})
     monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
 
-    tool = WindowsClientTool()
+    approval = ApprovalSystem()
+
+    async def grant_request(**kwargs):
+        return ApprovalDecision.GRANTED
+
+    monkeypatch.setattr(approval, "request", grant_request)
+    tool = WindowsClientTool(approval_system=approval)
     result = await tool.run(ToolRequest(
         name="windows_client",
         arguments={
@@ -1538,3 +1599,285 @@ async def test_remote_disconnect_missing_session():
 
     assert result.success is False
     assert "session not found" in result.error.lower()
+
+from development_manager.security.path_policy import FileAccessPolicy
+
+
+async def run_secure_listing(tool, path):
+    return await tool.run(
+        ToolRequest(
+            name="windows_client",
+            arguments={
+                "operation": "list_directory",
+                "path": str(path),
+            },
+        )
+    )
+
+
+async def test_secure_listing_workspace(tmp_path):
+    (tmp_path / "test.txt").write_text("test", encoding="utf-8")
+
+    tool = WindowsClientTool(
+        policy=FileAccessPolicy(tmp_path)
+    )
+
+    result = await run_secure_listing(tool, ".")
+
+    assert result.success is True
+    assert result.output["count"] == 1
+
+
+async def test_secure_listing_external_directory(tmp_path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+
+    external = tmp_path / "external"
+    external.mkdir()
+
+    tool = WindowsClientTool(
+        policy=FileAccessPolicy(root)
+    )
+
+    result = await run_secure_listing(tool, external)
+
+    assert result.success is False
+
+
+async def test_secure_listing_hides_sensitive_entries(tmp_path):
+    for name in (
+        ".env",
+        "keys.sqlite3",
+        "private.pem",
+        "application.log",
+        "public.txt",
+    ):
+        (tmp_path / name).write_text("test", encoding="utf-8")
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "logs").mkdir()
+
+    tool = WindowsClientTool(
+        policy=FileAccessPolicy(tmp_path)
+    )
+
+    result = await run_secure_listing(tool, ".")
+
+    assert result.success is True
+
+    names = {
+        item["name"] for item in result.output["entries"]
+    }
+
+    assert names == {"public.txt"}
+
+
+async def test_secure_listing_rejects_protected_directory(tmp_path):
+    (tmp_path / ".git").mkdir()
+
+    tool = WindowsClientTool(
+        policy=FileAccessPolicy(tmp_path)
+    )
+
+    result = await run_secure_listing(tool, ".git")
+
+    assert result.success is False
+
+
+async def test_secure_listing_entry_limit(tmp_path):
+    for index in range(3):
+        (tmp_path / f"{index}.txt").touch()
+
+    tool = WindowsClientTool(
+        policy=FileAccessPolicy(tmp_path),
+        max_directory_entries=2,
+    )
+
+    result = await run_secure_listing(tool, ".")
+
+    assert result.success is False
+    assert "limit" in result.error.lower()
+
+
+async def test_secure_listing_entry_boundary(tmp_path):
+    for index in range(2):
+        (tmp_path / f"{index}.txt").touch()
+
+    tool = WindowsClientTool(
+        policy=FileAccessPolicy(tmp_path),
+        max_directory_entries=2,
+    )
+
+    result = await run_secure_listing(tool, ".")
+
+    assert result.success is True
+    assert result.output["count"] == 2
+
+
+async def test_secure_listing_frozen_workspace(tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    root.mkdir()
+
+    external = tmp_path / "external"
+    external.mkdir()
+
+    (root / "inside.txt").touch()
+    (external / "outside.txt").touch()
+
+    monkeypatch.chdir(root)
+    tool = WindowsClientTool()
+
+    monkeypatch.chdir(external)
+
+    result = await run_secure_listing(tool, ".")
+
+    assert result.success is True
+    assert result.output["entries"][0]["name"] == "inside.txt"
+
+
+@pytest.mark.parametrize("limit", [0, -1, True])
+def test_secure_listing_invalid_limit(limit):
+    with pytest.raises(ValueError):
+        WindowsClientTool(max_directory_entries=limit)
+
+
+
+def make_screenshot_security_tool(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+
+    approval = ApprovalSystem()
+    calls = []
+
+    async def grant_request(**kwargs):
+        calls.append("approval")
+        return ApprovalDecision.GRANTED
+
+    class FakeImage:
+        width = 1920
+        height = 1080
+
+        def save(self, destination, **kwargs):
+            if hasattr(destination, "write"):
+                destination.write(b"fake-image")
+            else:
+                Path(destination).write_bytes(b"fake-image")
+
+    def capture():
+        calls.append("capture")
+        return FakeImage()
+
+    monkeypatch.setattr(approval, "request", grant_request)
+
+    monkeypatch.setattr(
+        "development_manager.tools.windows_client.ImageGrab.grab",
+        capture,
+    )
+
+    tool = WindowsClientTool(approval_system=approval)
+
+    return tool, calls
+
+
+async def run_secure_screenshot(tool, filename):
+    return await tool.run(
+        ToolRequest(
+            name="windows_client",
+            arguments={
+                "operation": "take_screenshot",
+                "filename": filename,
+            },
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "../escape.png",
+        "nested/image.png",
+        ".env",
+        "image.exe",
+        "image.jpg",
+        "CON.png",
+        "image.png:secret",
+        "image.png ",
+        "C:relative.png",
+    ],
+)
+async def test_secure_screenshot_invalid_filename(
+    monkeypatch, tmp_path, filename
+):
+    tool, calls = make_screenshot_security_tool(
+        monkeypatch, tmp_path
+    )
+
+    result = await run_secure_screenshot(tool, filename)
+
+    assert result.success is False
+    assert calls == []
+
+
+async def test_secure_screenshot_no_overwrite(
+    monkeypatch, tmp_path
+):
+    tool, calls = make_screenshot_security_tool(
+        monkeypatch, tmp_path
+    )
+
+    folder = (
+        tmp_path / "development_manager"
+        / "storage" / "screenshots"
+    )
+    folder.mkdir(parents=True)
+
+    target = folder / "existing.png"
+    target.write_bytes(b"original")
+
+    result = await run_secure_screenshot(tool, "existing.png")
+
+    assert result.success is False
+    assert target.read_bytes() == b"original"
+    assert calls == []
+
+
+async def test_secure_screenshot_frozen_workspace(
+    monkeypatch, tmp_path
+):
+    root = tmp_path / "workspace"
+    root.mkdir()
+
+    external = tmp_path / "external"
+    external.mkdir()
+
+    tool, calls = make_screenshot_security_tool(
+        monkeypatch, root
+    )
+
+    monkeypatch.chdir(external)
+
+    result = await run_secure_screenshot(tool, "image.png")
+
+    assert result.success is True
+
+    expected = (
+        root / "development_manager"
+        / "storage" / "screenshots" / "image.png"
+    )
+
+    assert Path(result.output["path"]) == expected
+    assert expected.is_file()
+    assert calls == ["approval", "capture"]
+
+
+async def test_secure_screenshot_valid_png(
+    monkeypatch, tmp_path
+):
+    tool, calls = make_screenshot_security_tool(
+        monkeypatch, tmp_path
+    )
+
+    result = await run_secure_screenshot(tool, "valid.png")
+
+    assert result.success is True
+    assert Path(result.output["path"]).is_file()
+    assert calls == ["approval", "capture"]

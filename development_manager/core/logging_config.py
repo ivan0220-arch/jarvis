@@ -1,8 +1,17 @@
-import logging
+﻿import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from development_manager.config import get_settings
+from development_manager.core.secret_masker import SecretMaskFilter
+
+
+def _protect_handler(handler: logging.Handler) -> None:
+    if not any(
+        isinstance(item, SecretMaskFilter)
+        for item in handler.filters
+    ):
+        handler.addFilter(SecretMaskFilter())
 
 
 def setup_logging() -> logging.Logger:
@@ -16,6 +25,9 @@ def setup_logging() -> logging.Logger:
     logger.propagate = False
 
     if logger.handlers:
+        for handler in logger.handlers:
+            _protect_handler(handler)
+
         return logger
 
     formatter = logging.Formatter(
@@ -25,6 +37,7 @@ def setup_logging() -> logging.Logger:
 
     console_handler = logging.StreamHandler()
     console_handler.setFormatter(formatter)
+    _protect_handler(console_handler)
 
     file_handler = RotatingFileHandler(
         log_dir / "development_manager.log",
@@ -33,6 +46,7 @@ def setup_logging() -> logging.Logger:
         encoding="utf-8",
     )
     file_handler.setFormatter(formatter)
+    _protect_handler(file_handler)
 
     logger.addHandler(console_handler)
     logger.addHandler(file_handler)

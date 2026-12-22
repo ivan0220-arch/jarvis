@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from PIL import Image, ImageDraw
 
 from development_manager.core.tool import ToolRequest
@@ -85,7 +85,7 @@ async def test_vision_unknown_action(sandbox):
     assert "unknown" in result.error.lower()
 
 
-async def test_webcam_capture_failure_without_camera(sandbox, monkeypatch):
+async def test_webcam_capture_failure_without_camera(sandbox, monkeypatch, approval_auto):
     import cv2
 
     class FakeCap:
@@ -103,7 +103,7 @@ async def test_webcam_capture_failure_without_camera(sandbox, monkeypatch):
 
     monkeypatch.setattr(cv2, "VideoCapture", lambda device: FakeCap(device))
 
-    result = await WebcamCaptureTool().run(ToolRequest(
+    result = await WebcamCaptureTool(approval_system=approval_auto).run(ToolRequest(
         name="webcam_capture",
         arguments={},
     ))

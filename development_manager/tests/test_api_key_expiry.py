@@ -52,3 +52,38 @@ def test_ttl_zero_raises(tmp_path):
     store = ApiKeyStore(tmp_path / "keys.sqlite3")
     with pytest.raises(ValueError):
         store.create("bad", ttl_days=0)
+
+def test_key_expires_at_exact_deadline(tmp_path, monkeypatch):
+    from jarvis.gateway.api import api_keys
+
+    fake = [datetime(2026, 12, 22, tzinfo=timezone.utc)]
+
+    monkeypatch.setattr(
+        api_keys,
+        "_now_utc",
+        lambda: fake[0],
+    )
+
+    store = ApiKeyStore(tmp_path / "keys.sqlite3")
+    raw = store.create("boundary", ttl_days=1)
+
+    fake[0] += timedelta(days=1, microseconds=-1)
+
+    assert store.verify(raw) is True
+
+    fake[0] += timedelta(microseconds=1)
+
+    assert store.verify(raw) is False
+
+
+@pytest.mark.parametrize(
+    "ttl_days",
+    [True, 1.5, "1", 10**20],
+)
+def test_invalid_ttl_values(tmp_path, ttl_days):
+    store = ApiKeyStore(tmp_path / "keys.sqlite3")
+
+    with pytest.raises(ValueError):
+        store.create("invalid-ttl", ttl_days=ttl_days)
+
+    assert store.list_keys() == []

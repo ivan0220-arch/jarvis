@@ -1,4 +1,4 @@
-﻿
+
 from __future__ import annotations
 
 from development_manager.core.tool import Tool, ToolRequest, ToolResult
@@ -101,7 +101,30 @@ class GitHubTool(Tool):
                         error="Approval system is required for PR merge",
                     )
 
-                if not self.github.validate_pull_request_checks(number):
+                merge_method = request.arguments.get(
+                    "merge_method",
+                    "squash",
+                )
+
+                if (
+                    not isinstance(merge_method, str)
+                    or merge_method not in {"merge", "squash", "rebase"}
+                ):
+                    raise GitHubServiceError("Invalid merge method")
+
+                pull_request = self.github.get_pull_request(number)
+
+                if pull_request.get("state") != "open":
+                    raise GitHubServiceError(
+                        "Pull request is not open"
+                    )
+
+                sha = GitHubService._extract_head_sha(pull_request)
+
+                if not self.github.validate_pull_request_checks(
+                    number,
+                    expected_sha=sha,
+                ):
                     return ToolResult(
                         tool=self.name,
                         success=False,
@@ -110,24 +133,23 @@ class GitHubTool(Tool):
                             "CI checks are missing, pending, or unsuccessful"
                         ),
                     )
-                if not self.github.validate_pull_request_reviews(number):
+
+                if not self.github.validate_pull_request_reviews(
+                    number,
+                    expected_sha=sha,
+                ):
                     return ToolResult(
                         tool=self.name,
                         success=False,
                         error=(
                             f"Cannot merge PR #{number}: "
-                            "required approval review is missing or changes were requested"
+                            "required approval review is missing"
                         ),
                     )
 
-                merge_method = request.arguments.get(
-                    "merge_method",
-                    "squash",
-                )
-
                 if not await self._request_approval(
                     request,
-                    f"Merge GitHub PR #{number} using {merge_method}",
+                    f"Merge GitHub PR #{number} using {merge_method}, SHA: {sha}",
                 ):
                     return ToolResult(
                         tool=self.name,
@@ -138,6 +160,7 @@ class GitHubTool(Tool):
                 output = self.github.merge_pull_request(
                     number=number,
                     merge_method=merge_method,
+                    expected_sha=sha,
                 )
 
             elif operation == "create_pull_request":

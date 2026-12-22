@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from development_manager.core.tool import ToolRequest
 from development_manager.security.approval_system import ApprovalDecision
@@ -13,16 +13,23 @@ class FakeGitHubService:
         self.checks_passed = checks_passed
         self.reviews_passed = reviews_passed
 
-    def validate_pull_request_checks(self, number):
+    def get_pull_request(self, number):
+        return {
+            "state": "open",
+            "head": {"sha": "a" * 40},
+        }
+
+    def validate_pull_request_checks(self, number, *, expected_sha=None):
         return self.checks_passed
 
-    def validate_pull_request_reviews(self, number):
+    def validate_pull_request_reviews(self, number, *, expected_sha=None):
         return self.reviews_passed
 
-    def merge_pull_request(self, number, merge_method="squash"):
+    def merge_pull_request(self, number, merge_method="squash", *, expected_sha=None):
         self.merge_called = True
         self.merge_number = number
         self.merge_method = merge_method
+        self.merge_sha = expected_sha
         return {
             "merged": True,
             "message": f"PR #{number} merged",
@@ -97,6 +104,7 @@ async def test_merge_granted_by_approval():
     assert service.merge_called is True
     assert service.merge_number == 12
     assert service.merge_method == "squash"
+    assert service.merge_sha == "a" * 40
 
 
 @pytest.mark.asyncio

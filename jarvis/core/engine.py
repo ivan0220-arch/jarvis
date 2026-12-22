@@ -1,4 +1,4 @@
-﻿
+
 from jarvis.voice_engine.processing.command_processor import CommandProcessor
 from jarvis.commands.dispatcher import CommandDispatcher
 from jarvis.core.system_info import SystemInfo
@@ -23,7 +23,7 @@ class CommandOutcome:
 
 class JarvisEngine:
 
-    def __init__(self):
+    def __init__(self, *, tools: ToolRegistry | None = None):
         self.name = "J.A.R.V.I.S"
         self.status = "Активен"
 
@@ -32,8 +32,11 @@ class JarvisEngine:
 
         self.system_info = SystemInfo()
         self.dispatcher = CommandDispatcher()
-        self.tools = ToolRegistry()
-        register_all_tools(self.tools)
+        if tools is None:
+            self.tools = ToolRegistry()
+            register_all_tools(self.tools)
+        else:
+            self.tools = tools
         self.tool_bridge = JarvisToolBridge(self.tools)
         self.command_learner = CommandLearner(
             "jarvis/storage/command_aliases.sqlite3"

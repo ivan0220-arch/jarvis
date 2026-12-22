@@ -213,3 +213,286 @@ def test_api_command_engine_exception(client, monkeypatch):
     assert data["exit_requested"] is False
     assert "Engine unavailable" in data["error"]
     assert isinstance(data["response"], str)
+
+
+@pytest.mark.parametrize(
+    "action,expired,expected,event_type",
+    [
+        ("grant", False, "granted", "APPROVAL_GRANTED"),
+        ("reject", False, "rejected", "APPROVAL_REJECTED"),
+        ("grant", True, "rejected", "APPROVAL_REJECTED"),
+    ],
+)
+def test_approval_event_matches_decision(
+    client, monkeypatch, action, expired, expected, event_type
+):
+    from unittest.mock import AsyncMock
+    from time import monotonic
+    from jarvis.gateway.api import server
+
+    req_id = str(uuid.uuid4())
+    req = ApprovalRequest(
+        request_id=req_id,
+        reason="Approval event regression test",
+    )
+
+    monkeypatch.setitem(approval_system._requests, req_id, req)
+    monkeypatch.setitem(
+        approval_system._deadlines,
+        req_id,
+        monotonic() + (-10 if expired else 300),
+    )
+
+    publish = AsyncMock()
+    monkeypatch.setattr(server.wf_app.event_bus, "publish", publish)
+
+    response = client.post(f"/api/approvals/{req_id}/{action}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == expected
+    assert req.decision.value == expected
+
+    publish.assert_awaited_once()
+    event = publish.await_args.args[0]
+    assert event.name == getattr(server.EventType, event_type).value
+    assert event.payload["request_id"] == req_id
+
+    resolved_at = req.resolved_at
+
+    for repeated_action in ("grant", "reject"):
+        response = client.post(
+            f"/api/approvals/{req_id}/{repeated_action}"
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == expected
+
+    assert req.resolved_at == resolved_at
+    publish.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action", ["grant", "reject"])
+def test_approval_unknown_request(client, action):
+    response = client.post(
+        f"/api/approvals/{uuid.uuid4()}/{action}"
+    )
+    assert response.status_code == 404
+
+
+def test_api_tool_masks_sensitive_output(client):
+    secret = "private-tool-secret-123"
+
+    response = client.post(
+        "/api/tools/echo",
+        json={
+            "arguments": {
+                "password": secret,
+                "nested": {"api_key": secret},
+                "count": 42,
+            }
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    arguments = data["output"]["arguments"]
+
+    assert arguments["password"] == "***"
+    assert arguments["nested"]["api_key"] == "***"
+    assert arguments["count"] == 42
+    assert secret not in response.text
+
+
+def test_api_command_masks_exception(client, monkeypatch):
+    from jarvis.gateway.api import server
+
+    secret = "private-command-exception-123"
+
+    def failing_engine():
+        raise RuntimeError(f"X-API-Key: {secret}")
+
+    monkeypatch.setattr(server, "_get_jarvis", failing_engine)
+
+    response = client.post(
+        "/api/command",
+        json={"text": "test"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert secret not in response.text
+
+
+def test_api_command_masks_outcome(client, monkeypatch):
+    from types import SimpleNamespace
+    from jarvis.gateway.api import server
+
+    secret = "jvs_abcdefghijklmnopqrstuvwxyz123456"
+
+    async def execute(text):
+        return SimpleNamespace(
+            success=False,
+            response=f"Tool failed: {secret}",
+            error=f"Invalid key: {secret}",
+            recognized=True,
+            exit_requested=False,
+        )
+
+    engine = SimpleNamespace(
+        async_process_command_result=execute,
+    )
+
+    monkeypatch.setattr(server, "_get_jarvis", lambda: engine)
+
+    response = client.post(
+        "/api/command",
+        json={"text": "test"},
+    )
+
+    assert response.status_code == 200
+    assert secret not in response.text
+    assert response.json()["recognized"] is True
+
+
+def test_api_approval_masks_sensitive_reason(client, monkeypatch):
+    secret = "jvs_abcdefghijklmnopqrstuvwxyz123456"
+    req_id = str(uuid.uuid4())
+
+    req = ApprovalRequest(
+        request_id=req_id,
+        reason=f"Confirm operation: {secret}",
+    )
+
+    monkeypatch.setitem(
+        approval_system._requests,
+        req_id,
+        req,
+    )
+
+    response = client.get("/api/approvals")
+
+    assert response.status_code == 200
+
+    item = next(
+        p for p in response.json()["pending"]
+        if p["request_id"] == req_id
+    )
+
+    assert secret not in item["reason"]
+    assert secret in req.reason
+
+
+def test_api_tasks_masks_sensitive_data(client, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from jarvis.gateway.api import server
+
+    secret = "jvs_abcdefghijklmnopqrstuvwxyz123456"
+
+    task = SimpleNamespace(
+        task_id="TEST-SECURITY",
+        agent="Testing Agent",
+        description=f"Task with key {secret}",
+        success=False,
+        error=f"Invalid key {secret}",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    monkeypatch.setattr(
+        server,
+        "kb",
+        SimpleNamespace(list_recent=lambda limit: [task]),
+    )
+
+    response = client.get("/api/tasks")
+
+    assert response.status_code == 200
+    assert secret not in response.text
+    assert response.json()["tasks"][0]["task_id"] == "TEST-SECURITY"
+    assert secret in task.description
+
+
+def test_api_logs_error_masks_secret(client, monkeypatch):
+    from jarvis.gateway.api import server
+
+    secret = "private-log-error-123"
+
+    class BrokenLogPath:
+        def __truediv__(self, value):
+            return self
+
+        def is_file(self):
+            return True
+
+        def read_text(self, *args, **kwargs):
+            raise OSError(f"password={secret}")
+
+    monkeypatch.setattr(
+        server,
+        "Path",
+        lambda *args: BrokenLogPath(),
+    )
+
+    response = client.get("/api/logs")
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 0
+    assert secret not in response.text
+
+
+def test_api_workflow_masks_result(client, monkeypatch):
+    from types import SimpleNamespace
+    from jarvis.gateway.api import server
+
+    secret = "private-workflow-secret-123"
+
+    async def run(workflow):
+        return SimpleNamespace(
+            to_dict=lambda: {
+                "success": True,
+                "results": {
+                    "password": secret,
+                    "count": 42,
+                },
+            }
+        )
+
+    monkeypatch.setattr(
+        server,
+        "WorkflowEngine",
+        lambda *args, **kwargs: SimpleNamespace(run=run),
+    )
+
+    response = client.post("/api/workflows/demo")
+
+    assert response.status_code == 200
+    assert secret not in response.text
+    assert response.json()["results"]["count"] == 42
+
+
+async def test_background_workflow_masks_console(
+    monkeypatch, capsys
+):
+    from types import SimpleNamespace
+    from jarvis.gateway.api import server
+
+    secret = "private-background-secret-123"
+
+    async def run(workflow):
+        return SimpleNamespace(
+            success=False,
+            error=f"password={secret}",
+        )
+
+    monkeypatch.setattr(
+        server,
+        "WorkflowEngine",
+        lambda *args, **kwargs: SimpleNamespace(run=run),
+    )
+
+    await server._run_approval_workflow()
+
+    output = capsys.readouterr().out
+
+    assert secret not in output
+    assert "Workflow finished" in output

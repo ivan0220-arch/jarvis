@@ -1,4 +1,4 @@
-﻿
+
 from __future__ import annotations
 
 from development_manager.core.tool import Tool, ToolRequest, ToolResult
@@ -41,6 +41,21 @@ class GitTool(Tool):
         operation = request.arguments.get("operation", "status")
 
         try:
+            if operation in (
+                "create_branch",
+                "checkout_branch",
+                "create_worktree",
+            ):
+                if not await self._request_approval(
+                    request,
+                    f"Git {operation}: {request.arguments}",
+                ):
+                    return ToolResult(
+                        tool=self.name,
+                        success=False,
+                        error="Git operation requires approval",
+                    )
+
             if operation == "status":
                 output = self.git.status()
 
@@ -157,10 +172,12 @@ class GitTool(Tool):
 
                 remote = request.arguments.get("remote", "origin")
                 branch_name = request.arguments.get("branch_name")
+                if branch_name is None:
+                    branch_name = self.git.current_branch()
 
                 if not await self._request_approval(
                     request,
-                    f"Push Git branch: {branch_name or self.git.current_branch()} to {remote}",
+                    f"Push Git branch: {branch_name} to {remote}",
                 ):
                     return ToolResult(
                         tool=self.name,

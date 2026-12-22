@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from development_manager.integrations.github_service import (
     GitHubService,
@@ -19,7 +19,7 @@ class FakeGitHubService(GitHubService):
         self.response = response
         self.checks_passed = checks_passed
         self.reviews = reviews if reviews is not None else [
-            {"user": {"login": "reviewer"}, "state": "APPROVED"}
+            {"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": "a" * 40}
         ]
         self.requested_endpoint = None
         self.requested_json = None
@@ -27,7 +27,7 @@ class FakeGitHubService(GitHubService):
     def get_pull_request(self, number):
         return self.pull_request
 
-    def validate_pull_request_checks(self, number):
+    def validate_pull_request_checks(self, number, *, expected_sha=None):
         return self.checks_passed
 
     def get_pull_request_reviews(self, number):
@@ -41,7 +41,7 @@ class FakeGitHubService(GitHubService):
 
 def test_merge_pull_request():
     service = FakeGitHubService(
-        {"state": "open"},
+        {"state": "open", "head": {"sha": "a" * 40}},
         {"merged": True, "message": "Pull Request successfully merged"},
     )
 
@@ -49,7 +49,7 @@ def test_merge_pull_request():
 
     assert result["merged"] is True
     assert service.requested_endpoint == "pulls/12/merge"
-    assert service.requested_json == {"merge_method": "squash"}
+    assert service.requested_json == {"merge_method": "squash", "sha": "a" * 40}
 
 
 def test_merge_rejects_closed_pr():
@@ -64,7 +64,7 @@ def test_merge_rejects_closed_pr():
 
 def test_merge_rejects_invalid_method():
     service = FakeGitHubService(
-        {"state": "open"},
+        {"state": "open", "head": {"sha": "a" * 40}},
         {"merged": True},
     )
 
@@ -74,7 +74,7 @@ def test_merge_rejects_invalid_method():
 
 def test_merge_rejects_invalid_response():
     service = FakeGitHubService(
-        {"state": "open"},
+        {"state": "open", "head": {"sha": "a" * 40}},
         {"merged": False, "message": "Merge conflict"},
     )
 
@@ -84,7 +84,7 @@ def test_merge_rejects_invalid_response():
 
 def test_merge_rejects_failed_ci():
     service = FakeGitHubService(
-        {"state": "open"},
+        {"state": "open", "head": {"sha": "a" * 40}},
         {"merged": True},
         checks_passed=False,
     )
@@ -97,7 +97,7 @@ def test_merge_rejects_failed_ci():
 
 def test_merge_rejects_missing_approval():
     service = FakeGitHubService(
-        {"state": "open"},
+        {"state": "open", "head": {"sha": "a" * 40}},
         {"merged": True},
         reviews=[
             {"user": {"login": "reviewer"}, "state": "COMMENTED"}
@@ -112,10 +112,10 @@ def test_merge_rejects_missing_approval():
 
 def test_merge_rejects_changes_requested():
     service = FakeGitHubService(
-        {"state": "open"},
+        {"state": "open", "head": {"sha": "a" * 40}},
         {"merged": True},
         reviews=[
-            {"user": {"login": "reviewer"}, "state": "APPROVED"},
+            {"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": "a" * 40},
             {"user": {"login": "reviewer2"}, "state": "CHANGES_REQUESTED"},
         ],
     )

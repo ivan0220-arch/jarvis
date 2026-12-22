@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 from development_manager.core.tool import ToolRegistry
 from development_manager.security.approval_system import ApprovalSystem
@@ -45,7 +45,7 @@ def register_all_tools(
     registry.register(SchedulerTool())
     registry.register(WindowsClientTool(approval_system=approval_system))
     registry.register(VisionTool())
-    registry.register(WebcamCaptureTool())
+    registry.register(WebcamCaptureTool(approval_system=approval_system))
 
     if repo_path is not None:
         register_git_tool(

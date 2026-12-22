@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import logging
@@ -9,6 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from development_manager.core.event_bus import EventBus
 from development_manager.core.events import Event, EventSubscription
 from development_manager.core.event_types import EventType
+from development_manager.core.secret_masker import mask_sensitive_data
 
 
 class WebSocketManager:
@@ -63,6 +64,8 @@ class WebSocketManager:
             "source": event.source,
             "payload": event.payload,
         })
+
+        message = mask_sensitive_data(message)
 
         async with self._lock:
             clients = tuple(self.clients)

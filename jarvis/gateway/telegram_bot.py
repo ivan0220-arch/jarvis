@@ -1,4 +1,5 @@
 import os
+from tempfile import TemporaryDirectory
 import logging
 from telegram import Update
 from telegram.ext import (
@@ -13,6 +14,7 @@ from telegram.request import HTTPXRequest
 from development_manager.core.secret_masker import mask_secrets, SecretMaskFilter
 from jarvis.core.engine import JarvisEngine
 from jarvis.core.scheduler_service import SchedulerService
+from jarvis.gateway.api.rate_limit import RateLimiter
 
 # Настройка логирования
 logging.basicConfig(
@@ -31,53 +33,74 @@ jarvis = JarvisEngine()
 # STT-модель загружается лениво при первом голосовом сообщении
 stt_model = None
 
+MAX_VOICE_DURATION_SECONDS = 120
+MAX_VOICE_SIZE_BYTES = 10 * 1024 * 1024
+
+telegram_limiter = RateLimiter(
+    max_attempts=10,
+    window_seconds=60,
+    block_seconds=60,
+)
+
 
 # ============================================================
 # WHITELIST (задача #190)
 # ============================================================
 
 def _allowed_ids() -> set[int]:
-    """Читает список разрешённых user_id из TELEGRAM_ALLOWED_IDS.
-    
-    Формат: "123456789,987654321" (через запятую).
-    Если переменная не задана — возвращает пустое множество
-    (бот работает в открытом режиме — ТОЛЬКО для отладки).
-    """
     raw = os.getenv("TELEGRAM_ALLOWED_IDS", "").strip()
+
     if not raw:
         return set()
+
     try:
-        return {int(x) for x in raw.split(",") if x.strip()}
+        allowed = {
+            int(item.strip())
+            for item in raw.split(",")
+        }
+
+        if not allowed or any(user_id <= 0 for user_id in allowed):
+            raise ValueError("Invalid user ID")
+
+        return allowed
+
     except ValueError:
-        logger.error(
-            "TELEGRAM_ALLOWED_IDS содержит нечисловые значения: %r",
-            raw,
-        )
+        logger.error("Invalid TELEGRAM_ALLOWED_IDS configuration")
         return set()
 
 
 async def _is_allowed(update: Update) -> bool:
-    """Проверяет, разрешён ли пользователь."""
     allowed = _allowed_ids()
-    if not allowed:
-        logger.warning(
-            "TELEGRAM_ALLOWED_IDS не задан — бот открыт для всех!"
-        )
-        return True
 
-    user_id = update.effective_user.id
-    if user_id not in allowed:
-        logger.warning(
-            "Отклонён доступ: user_id=%s username=%s",
-            user_id,
-            update.effective_user.username,
-        )
+    if not allowed:
+        logger.warning("Telegram access denied: whitelist unavailable")
         return False
+
+    user = update.effective_user
+    chat = update.effective_chat
+
+    if user is None or chat is None:
+        return False
+
+    if chat.type != "private":
+        logger.warning("Telegram access denied: non-private chat")
+        return False
+
+    if update.message is None:
+        return False
+
+    if user.id not in allowed:
+        logger.warning("Telegram access denied: unauthorized user")
+        return False
+
     return True
 
 
 async def _deny(update: Update) -> None:
     """Ответ на попытку доступа от неразрешённого пользователя."""
+    if update.message is None:
+        return
+
     await update.message.reply_text("⛔ Доступ запрещён.")
 
 
@@ -85,10 +108,33 @@ async def _deny(update: Update) -> None:
 # ОБРАБОТЧИКИ КОМАНД
 # ============================================================
 
+async def _check_request_rate(update: Update) -> bool:
+    if update.effective_user is None or update.message is None:
+        return False
+
+    allowed, retry = telegram_limiter.consume(
+        str(update.effective_user.id)
+    )
+
+    if not allowed:
+        await update.message.reply_text(
+            "\u0421\u043b\u0438\u0448\u043a\u043e\u043c "
+            "\u043c\u043d\u043e\u0433\u043e "
+            "\u0437\u0430\u043f\u0440\u043e\u0441\u043e\u0432. "
+            f"\u041f\u043e\u0432\u0442\u043e\u0440 "
+            f"\u0447\u0435\u0440\u0435\u0437 {retry} \u0441."
+        )
+
+    return allowed
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработчик /start."""
     if not await _is_allowed(update):
         await _deny(update)
+        return
+
+    if not await _check_request_rate(update):
         return
 
     welcome_text = (
@@ -97,7 +143,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Отправьте текстовую команду или голосовое сообщение.\n"
         f"Список команд: /help"
     )
-    await update.message.reply_text(welcome_text)
+    await update.message.reply_text(mask_secrets(welcome_text))
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -105,7 +151,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _is_allowed(update):
         await _deny(update)
         return
-    await update.message.reply_text(jarvis.show_help())
+
+    if not await _check_request_rate(update):
+        return
+    await update.message.reply_text(mask_secrets(jarvis.show_help()))
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -114,17 +163,18 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _deny(update)
         return
 
+    if not await _check_request_rate(update):
+        return
+
     user_text = update.message.text
-    logger.info(
-        f"Telegram text от {update.effective_user.username}: {user_text}"
-    )
+    logger.info("Telegram text command received")
 
     try:
         response = await jarvis.async_process_command(user_text)
         await send_long_message(update, response)
     except Exception as e:
-        logger.error(f"Ошибка при обработке текста: {e}")
-        await update.message.reply_text(f"Системная ошибка JARVIS: {e}")
+        logger.error(f"Ошибка при обработке текста: {mask_secrets(str(e))}")
+        await update.message.reply_text(f"Системная ошибка JARVIS: {mask_secrets(str(e))}")
 
 
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -133,9 +183,31 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _deny(update)
         return
 
+    if not await _check_request_rate(update):
+        return
+
+    voice = update.message.voice
+
+    duration = getattr(voice, "duration", None)
+    file_size = getattr(voice, "file_size", None)
+
+    if (
+        type(duration) is not int
+        or not 1 <= duration <= MAX_VOICE_DURATION_SECONDS
+        or type(file_size) is not int
+        or not 1 <= file_size <= MAX_VOICE_SIZE_BYTES
+    ):
+        await update.message.reply_text(
+            "\u0413\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0435 "
+            "\u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435 "
+            "\u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d\u043e."
+            " (120 s / 10 MB)"
+        )
+        return
+
     global stt_model
 
-    logger.info(f"Telegram voice от {update.effective_user.username}")
+    logger.info("Telegram voice command received")
 
     if stt_model is None:
         await update.message.reply_text(
@@ -148,13 +220,27 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Слушаю...")
 
     # Скачиваем голосовое сообщение
-    voice_file = await context.bot.get_file(update.message.voice.file_id)
-    file_path = f"temp_voice_{update.message.voice.file_unique_id}.ogg"
-    await voice_file.download_to_drive(file_path)
-
     try:
-        # Распознаём речь
-        result = stt_model.transcribe(file_path)
+        with TemporaryDirectory(prefix="jarvis_voice_") as temp_dir:
+            file_path = os.path.join(temp_dir, "voice.ogg")
+
+            voice_file = await context.bot.get_file(
+                update.message.voice.file_id
+            )
+
+            await voice_file.download_to_drive(file_path)
+
+            actual_size = os.path.getsize(file_path)
+
+            if not 1 <= actual_size <= MAX_VOICE_SIZE_BYTES:
+                await update.message.reply_text(
+                    "\u0410\u0443\u0434\u0438\u043e\u0444\u0430\u0439\u043b "
+                    "\u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d."
+                )
+                return
+
+            result = stt_model.transcribe(file_path)
+
         text = result["text"].strip()
 
         if not text:
@@ -164,7 +250,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         await update.message.reply_text(
-            f"Вы сказали: «{text}»\n\nJARVIS обрабатывает..."
+            f"Вы сказали: «{mask_secrets(text)}»\n\nJARVIS обрабатывает..."
         )
 
         # Передаём текст в JARVIS
@@ -172,23 +258,22 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send_long_message(update, response)
 
     except Exception as e:
-        logger.error(f"Ошибка при обработке голоса: {e}")
-        await update.message.reply_text(f"Ошибка распознавания: {e}")
-    finally:
-        if os.path.exists(file_path):
-            os.remove(file_path)
+        logger.error(f"Ошибка при обработке голоса: {mask_secrets(str(e))}")
+        await update.message.reply_text(f"Ошибка распознавания: {mask_secrets(str(e))}")
 
 
 async def send_long_message(update: Update, text: str):
     """Отправляет длинное сообщение, разбивая его на части."""
     try:
+        text = mask_secrets(str(text)) or ""
+
         if len(text) > 4000:
             for i in range(0, len(text), 4000):
                 await update.message.reply_text(text[i:i + 4000])
         else:
             await update.message.reply_text(text)
     except Exception as e:
-        logger.error(f"Не удалось отправить сообщение: {e}")
+        logger.error(f"Не удалось отправить сообщение: {mask_secrets(str(e))}")
 
 
 # ============================================================
@@ -205,20 +290,18 @@ def main():
         return
 
     allowed = _allowed_ids()
-    if allowed:
-        print(f"✅ Whitelist активен: {len(allowed)} user_id разрешено")
-        print(f"   Разрешённые ID: {sorted(allowed)}")
-    else:
-        print("⚠️  ВНИМАНИЕ: TELEGRAM_ALLOWED_IDS не задан!")
-        print("   Бот открыт для всех пользователей.")
-        print("   Установите: $env:TELEGRAM_ALLOWED_IDS = 'ваш_user_id'")
 
-    print("Запуск Telegram-бота JARVIS...")
+    if not allowed:
+        print("ERROR: Configure a valid TELEGRAM_ALLOWED_IDS whitelist.")
+        return
+
+    print(f"Telegram whitelist active: {len(allowed)} authorized users")
+    print("Starting JARVIS Telegram bot...")
 
     builder = Application.builder().token(token)
 
     if proxy_url:
-        print(f"Используется прокси: {proxy_url}")
+        print("Telegram proxy configured")
         request = HTTPXRequest(
             proxy=proxy_url,
             connect_timeout=30.0,
@@ -245,11 +328,13 @@ def main():
             logger.warning("Scheduler: TELEGRAM_ALLOWED_IDS пуст — некому отправлять")
             return
         text = f"⏰ Напоминание #{task['task_id']}\n\n{response}"
+        text = mask_secrets(text) or ""
+
         for user_id in allowed:
             try:
                 await application.bot.send_message(chat_id=user_id, text=text[:4000])
             except Exception as e:
-                logger.error(f"Failed to send reminder to {user_id}: {e}")
+                logger.error(f"Failed to send reminder to {user_id}: {mask_secrets(str(e))}")
 
     scheduler = SchedulerService(
         jarvis_engine=jarvis,
@@ -269,10 +354,6 @@ def main():
 
     print("Бот запущен. Текстовые и голосовые команды активны.")
     print("Scheduler: напоминания будут приходить в чат.")
-    print("Нажмите Ctrl+C для остановки.")
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
-
-    print("Бот запущен. Текстовые и голосовые команды активны.")
     print("Нажмите Ctrl+C для остановки.")
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 

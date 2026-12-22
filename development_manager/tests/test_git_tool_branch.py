@@ -1,4 +1,4 @@
-﻿import subprocess
+import subprocess
 import pytest
 
 from development_manager.core.tool import ToolRequest
@@ -25,8 +25,8 @@ def approved_tool(git_repo, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_git_tool_create_branch(git_repo):
-    tool = GitTool(str(git_repo))
+async def test_git_tool_create_branch(git_repo, approval_auto):
+    tool = GitTool(str(git_repo), approval_system=approval_auto)
     result = await tool.run(ToolRequest(name="git", arguments={
         "operation": "create_branch",
         "branch_name": "agent/task-1",
@@ -36,8 +36,8 @@ async def test_git_tool_create_branch(git_repo):
 
 
 @pytest.mark.asyncio
-async def test_git_tool_create_branch_rejects_invalid_name(git_repo):
-    tool = GitTool(str(git_repo))
+async def test_git_tool_create_branch_rejects_invalid_name(git_repo, approval_auto):
+    tool = GitTool(str(git_repo), approval_system=approval_auto)
     result = await tool.run(ToolRequest(name="git", arguments={
         "operation": "create_branch",
         "branch_name": "../unsafe",
@@ -46,8 +46,8 @@ async def test_git_tool_create_branch_rejects_invalid_name(git_repo):
 
 
 @pytest.mark.asyncio
-async def test_checkout_branch(git_repo):
-    tool = GitTool(str(git_repo))
+async def test_checkout_branch(git_repo, approval_auto):
+    tool = GitTool(str(git_repo), approval_system=approval_auto)
     tool.git.create_branch("agent/checkout-test")
 
     result = await tool.run(ToolRequest(name="git", arguments={
@@ -60,8 +60,8 @@ async def test_checkout_branch(git_repo):
 
 
 @pytest.mark.asyncio
-async def test_checkout_missing_branch(git_repo):
-    tool = GitTool(str(git_repo))
+async def test_checkout_missing_branch(git_repo, approval_auto):
+    tool = GitTool(str(git_repo), approval_system=approval_auto)
     result = await tool.run(ToolRequest(name="git", arguments={
         "operation": "checkout_branch",
         "branch_name": "missing-branch",

@@ -1,7 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+
+from development_manager.core.secret_masker import mask_secrets
 
 
 class GitServiceError(RuntimeError):
@@ -48,7 +50,7 @@ class GitService:
 
         if result.returncode != 0:
             message = result.stderr.strip() or "Git operation failed"
-            raise GitServiceError(message)
+            raise GitServiceError(mask_secrets(message))
 
         return result.stdout.strip()
 
@@ -128,6 +130,53 @@ class GitService:
 
         return worktrees
 
+    def _resolve_worktree_path(
+        self,
+        worktree_path: str | Path,
+    ) -> Path:
+        if not isinstance(worktree_path, (str, Path)):
+            raise GitServiceError("Invalid worktree path")
+
+        if not str(worktree_path).strip():
+            raise GitServiceError("Worktree path must not be empty")
+
+        allowed_root = self.repo_path / ".worktrees"
+
+        try:
+            if (
+                allowed_root.is_symlink()
+                or allowed_root.resolve() != allowed_root
+            ):
+                raise GitServiceError("Unsafe worktree sandbox")
+
+            candidate = Path(worktree_path)
+
+            if not candidate.is_absolute():
+                if candidate.drive or candidate.root:
+                    raise GitServiceError("Ambiguous worktree path")
+
+                candidate = self.repo_path / candidate
+
+            target = candidate.resolve()
+
+        except (ValueError, OSError, RuntimeError) as exc:
+            if isinstance(exc, GitServiceError):
+                raise
+
+            raise GitServiceError("Invalid worktree path") from exc
+
+        if (
+            target == self.repo_path
+            or target == allowed_root
+            or target != candidate
+            or not target.is_relative_to(allowed_root)
+        ):
+            raise GitServiceError(
+                "Worktree path must be inside .worktrees"
+            )
+
+        return target
+
     def create_worktree(
         self,
         worktree_path: str | Path,
@@ -138,11 +187,7 @@ class GitService:
 
         self._run("check-ref-format", "--branch", branch_name)
 
-        target = Path(worktree_path).resolve()
-        allowed_root = (self.repo_path / ".worktrees").resolve()
-
-        if not target.is_relative_to(allowed_root):
-            raise GitServiceError("Worktree path must be inside .worktrees")
+        target = self._resolve_worktree_path(worktree_path)
 
         if target.exists():
             raise GitServiceError("Worktree directory already exists")
@@ -151,6 +196,7 @@ class GitService:
             raise GitServiceError("Branch already exists")
 
         target.parent.mkdir(parents=True, exist_ok=True)
+        self._resolve_worktree_path(target)
 
         self._run(
             "worktree",
@@ -162,16 +208,7 @@ class GitService:
 
         return str(target)
     def remove_worktree(self, worktree_path: str | Path) -> str:
-        target = Path(worktree_path).resolve()
-        allowed_root = (self.repo_path / ".worktrees").resolve()
-
-        if target == self.repo_path:
-            raise GitServiceError("Cannot remove the main repository")
-
-        if not target.is_relative_to(allowed_root):
-            raise GitServiceError(
-                "Worktree path must be inside .worktrees"
-            )
+        target = self._resolve_worktree_path(worktree_path)
 
         worktrees = self.list_worktrees()
         registered_paths = {
@@ -201,24 +238,55 @@ class GitService:
         remote: str = "origin",
         branch_name: str | None = None,
     ) -> str:
-        if not isinstance(remote, str) or not remote.strip():
-            raise GitServiceError("Remote name must not be empty")
+        if (
+            not isinstance(remote, str)
+            or not remote.strip()
+            or remote != remote.strip()
+            or remote.startswith("-")
+        ):
+            raise GitServiceError("Invalid remote name")
 
-        branch = branch_name or self.current_branch()
+        remotes = self._run("remote").splitlines()
+
+        if remote not in remotes:
+            raise GitServiceError("Remote is not configured")
+
+        branch = (
+            self.current_branch()
+            if branch_name is None
+            else branch_name
+        )
 
         if not isinstance(branch, str) or not branch.strip():
             raise GitServiceError("Branch name must not be empty")
 
-        self._run("check-ref-format", "--branch", branch)
+        validated_branch = self._run(
+            "check-ref-format",
+            "--branch",
+            branch,
+        )
 
-        if branch == "main":
-            raise GitServiceError("Direct push to main is prohibited")
+        if validated_branch != branch:
+            raise GitServiceError("Invalid branch name")
+
+        if branch.casefold() in {"main", "master"}:
+            raise GitServiceError(
+                f"Direct push to {branch} is prohibited"
+            )
 
         if branch != self.current_branch():
             raise GitServiceError(
                 "Push branch must match the currently checked out branch"
             )
 
-        self._run("push", "--set-upstream", remote, branch)
+        ref = f"refs/heads/{branch}"
+
+        self._run(
+            "push",
+            "--set-upstream",
+            "--",
+            remote,
+            f"{ref}:{ref}",
+        )
 
         return f"Pushed {branch} to {remote}"

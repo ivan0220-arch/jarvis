@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from development_manager.integrations.github_service import (
     GitHubService,
@@ -23,7 +23,7 @@ class FakeGitHubService(GitHubService):
 
 def test_get_pull_request_checks():
     service = FakeGitHubService(
-        {"head": {"sha": "abc123"}},
+        {"head": {"sha": "abc1230000000000000000000000000000000000"}},
         {"total_count": 1, "check_runs": [{"name": "CI", "conclusion": "success"}]},
     )
 
@@ -31,7 +31,7 @@ def test_get_pull_request_checks():
 
     assert result["total_count"] == 1
     assert service.requested_endpoint == (
-        "commits/abc123/check-runs?per_page=100"
+        "commits/abc1230000000000000000000000000000000000/check-runs?per_page=100"
     )
 
 
@@ -47,7 +47,7 @@ def test_get_pull_request_checks_missing_sha():
 
 def test_get_pull_request_checks_invalid_response():
     service = FakeGitHubService(
-        {"head": {"sha": "abc123"}},
+        {"head": {"sha": "abc1230000000000000000000000000000000000"}},
         [],
     )
 

@@ -16,5 +16,8 @@ if (Test-Path $envFile) {
     Write-Host "[env] .env loaded" -ForegroundColor DarkGray
 }
 
+# Local HTTP development only
+$env:JARVIS_COOKIE_SECURE = "0"
+
 Write-Host "Starting dev server with --reload (http://127.0.0.1:8000)" -ForegroundColor Cyan
 uvicorn jarvis.gateway.api.server:app --reload --host 127.0.0.1 --port 8000
