@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 from collections import defaultdict
+from contextvars import ContextVar
 from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
@@ -22,19 +24,42 @@ class EventBus:
         handler_timeout_seconds: float = 30.0,
         max_concurrent_handlers: int = 20,
     ) -> None:
-        if handler_timeout_seconds <= 0:
+        if (
+            isinstance(handler_timeout_seconds, bool)
+            or not isinstance(handler_timeout_seconds, (int, float))
+        ):
+            raise ComponentError("Invalid handler timeout")
+
+        try:
+            handler_timeout_seconds = float(
+                handler_timeout_seconds
+            )
+        except (OverflowError, ValueError):
+            raise ComponentError("Invalid handler timeout") from None
+
+        if (
+            not math.isfinite(handler_timeout_seconds)
+            or handler_timeout_seconds <= 0
+        ):
             raise ComponentError(
-                "Handler timeout must be greater than zero"
+                "Handler timeout must be a positive finite number"
             )
 
-        if max_concurrent_handlers <= 0:
+        if (
+            type(max_concurrent_handlers) is not int
+            or max_concurrent_handlers <= 0
+        ):
             raise ComponentError(
-                "Maximum concurrent handlers must be greater than zero"
+                "Maximum concurrent handlers must be a positive integer"
             )
 
         self._handlers: dict[str, dict[str, EventHandler]] = defaultdict(dict)
         self._lock = asyncio.Lock()
         self._semaphore = asyncio.Semaphore(max_concurrent_handlers)
+        self._publish_context = ContextVar(
+            "event_bus_publish_context",
+            default=None,
+        )
 
         self._handler_timeout_seconds = handler_timeout_seconds
         self._max_concurrent_handlers = max_concurrent_handlers
@@ -42,6 +67,7 @@ class EventBus:
         self._successful_calls = 0
         self._failed_calls = 0
         self._timeout_calls = 0
+        self._cancelled_calls = 0
         self._active_handlers = 0
         self._peak_active_handlers = 0
 
@@ -55,17 +81,22 @@ class EventBus:
             "successful_calls": self._successful_calls,
             "failed_calls": self._failed_calls,
             "timeout_calls": self._timeout_calls,
+            "cancelled_calls": self._cancelled_calls,
             "active_handlers": self._active_handlers,
             "peak_active_handlers": self._peak_active_handlers,
         }
+
+    @staticmethod
+    def _validate_event_name(event_name: str) -> None:
+        if not isinstance(event_name, str) or not event_name.strip():
+            raise ComponentError("Event name must be a non-empty string")
 
     async def subscribe(
         self,
         event_name: str,
         handler: EventHandler,
     ) -> EventSubscription:
-        if not isinstance(event_name, str) or not event_name.strip():
-            raise ComponentError("Event name cannot be empty")
+        self._validate_event_name(event_name)
 
         if not callable(handler):
             raise ComponentError("Event handler must be callable")
@@ -92,6 +123,17 @@ class EventBus:
         self,
         subscription: EventSubscription,
     ) -> bool:
+        if not isinstance(subscription, EventSubscription):
+            raise ComponentError("Invalid event subscription")
+
+        self._validate_event_name(subscription.event_name)
+
+        if (
+            not isinstance(subscription.subscription_id, str)
+            or not subscription.subscription_id.strip()
+        ):
+            raise ComponentError("Invalid subscription ID")
+
         async with self._lock:
             handlers = self._handlers.get(subscription.event_name)
 
@@ -105,7 +147,75 @@ class EventBus:
 
         return removed is not None
 
+    @staticmethod
+    async def _run_sync_handler(
+        handler: EventHandler,
+        event: Event,
+    ):
+        worker = asyncio.create_task(
+            asyncio.to_thread(handler, event)
+        )
+
+        try:
+            return await asyncio.shield(worker)
+
+        except asyncio.CancelledError:
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+
+                except asyncio.CancelledError:
+                    continue
+
+                except Exception:
+                    break
+
+            if not worker.cancelled():
+                try:
+                    result = worker.result()
+
+                    if inspect.iscoroutine(result):
+                        result.close()
+
+                except Exception:
+                    pass
+
+            raise
+
     async def publish(self, event: Event) -> int:
+        if not isinstance(event, Event):
+            raise ComponentError("Expected Event instance")
+
+        self._validate_event_name(event.name)
+
+        context = self._publish_context.get()
+        chain: tuple[str, ...] = ()
+        nested = False
+
+        if context is not None:
+            owner, previous_chain = context
+
+            if owner is not None and not owner.done():
+                if owner is not asyncio.current_task():
+                    raise ComponentError(
+                        "Parallel nested publication is not allowed"
+                    )
+
+                nested = True
+                chain = previous_chain
+
+        if event.name in chain:
+            raise ComponentError(
+                f"Recursive event publication: {event.name}"
+            )
+
+        if len(chain) >= 16:
+            raise ComponentError(
+                "Maximum nested publication depth exceeded"
+            )
+
+        current_chain = chain + (event.name,)
+
         async with self._lock:
             handlers = tuple(
                 self._handlers.get(event.name, {}).values()
@@ -117,47 +227,104 @@ class EventBus:
             len(handlers),
         )
 
-        async def execute(handler: EventHandler) -> None:
-            async with self._semaphore:
-                self._active_handlers += 1
-                self._peak_active_handlers = max(
-                    self._peak_active_handlers,
-                    self._active_handlers,
+        async def invoke(handler: EventHandler) -> None:
+            context_token = self._publish_context.set(
+                (asyncio.current_task(), current_chain)
+            )
+
+            try:
+                if (
+                    inspect.iscoroutinefunction(handler)
+                    or inspect.iscoroutinefunction(
+                        getattr(handler, "__call__", None)
+                    )
+                ):
+                    result = handler(event)
+                else:
+                    result = await self._run_sync_handler(
+                        handler,
+                        event,
+                    )
+
+                if inspect.isawaitable(result):
+                    await result
+
+            finally:
+                self._publish_context.reset(context_token)
+
+        async def run_handler(handler: EventHandler) -> None:
+            timer = asyncio.timeout(
+                self._handler_timeout_seconds
+            )
+
+            try:
+                async with timer:
+                    await asyncio.create_task(invoke(handler))
+
+                task = asyncio.current_task()
+
+                if task is not None and task.cancelling():
+                    raise asyncio.CancelledError()
+
+                if timer.expired():
+                    raise TimeoutError(
+                        "Event handler deadline exceeded"
+                    )
+
+                self._successful_calls += 1
+
+            except asyncio.CancelledError:
+                self._cancelled_calls += 1
+
+                task = asyncio.current_task()
+
+                if task is not None and task.cancelling():
+                    raise
+
+                self._failed_calls += 1
+
+                self._logger.warning(
+                    "Event handler cancelled: %s",
+                    event.name,
                 )
 
-                try:
-                    result = handler(event)
+            except Exception:
+                self._failed_calls += 1
 
-                    if inspect.isawaitable(result):
-                        await asyncio.wait_for(
-                            result,
-                            timeout=self._handler_timeout_seconds,
-                        )
-
-                    self._successful_calls += 1
-
-                except asyncio.TimeoutError:
+                if timer.expired():
                     self._timeout_calls += 1
-                    self._failed_calls += 1
 
                     self._logger.error(
                         "Event handler timed out after %.2f seconds: %s",
                         self._handler_timeout_seconds,
                         event.name,
                     )
-
-                except Exception:
-                    self._failed_calls += 1
-
+                else:
                     self._logger.exception(
                         "Event handler failed for '%s'",
                         event.name,
                     )
 
+        async def execute(handler: EventHandler) -> None:
+            async with self._semaphore:
+                self._active_handlers += 1
+
+                self._peak_active_handlers = max(
+                    self._peak_active_handlers,
+                    self._active_handlers,
+                )
+
+                try:
+                    await run_handler(handler)
+
                 finally:
                     self._active_handlers -= 1
 
-        if handlers:
+        if nested:
+            for handler in handlers:
+                await run_handler(handler)
+
+        elif handlers:
             await asyncio.gather(
                 *(execute(handler) for handler in handlers)
             )
@@ -165,6 +332,8 @@ class EventBus:
         return len(handlers)
 
     async def handler_count(self, event_name: str) -> int:
+        self._validate_event_name(event_name)
+
         async with self._lock:
             return len(self._handlers.get(event_name, {}))
 
