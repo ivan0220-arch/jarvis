@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import math
 import os
@@ -26,6 +26,7 @@ class DeepSeekAdapter(ModelAdapter):
         model: str = "deepseek-chat",
         base_url: str = "https://api.deepseek.com/v1",
         timeout: float = 60.0,
+        max_output_tokens: int | None = None,
     ) -> None:
         self.api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
 
@@ -63,9 +64,45 @@ class DeepSeekAdapter(ModelAdapter):
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Invalid timeout")
 
+        if max_output_tokens is not None:
+            if (
+                type(max_output_tokens) is not int
+                or max_output_tokens <= 0
+            ):
+                raise ValueError("Invalid output token limit")
+
+        self.max_output_tokens = max_output_tokens
+        self.max_input_chars = 120000
+
         self.model = model
         self.base_url = base_url
         self.timeout = timeout
+
+    def estimate_cost(self, prompt, system, pricing):
+        if self.max_output_tokens is None:
+            raise ValueError("Output token limit required")
+
+        if not isinstance(prompt, str):
+            raise ValueError("Invalid prompt")
+
+        if not isinstance(system, str):
+            raise ValueError("Invalid system prompt")
+
+        if len(prompt) + len(system) > self.max_input_chars:
+            raise ValueError("DeepSeek input exceeds limit")
+
+        input_estimate = (
+            len(prompt.encode("utf-8"))
+            + len(system.encode("utf-8"))
+            + 256
+        )
+
+        input_rate, output_rate = pricing
+
+        return (
+            input_estimate * input_rate
+            + self.max_output_tokens * output_rate
+        ) / 1_000_000
 
     async def complete(
         self,
@@ -77,6 +114,12 @@ class DeepSeekAdapter(ModelAdapter):
 
         if not isinstance(system, str):
             raise ValueError("System prompt must be a string")
+
+        if (
+            self.max_output_tokens is not None
+            and len(prompt) + len(system) > self.max_input_chars
+        ):
+            raise ValueError("DeepSeek input exceeds limit")
 
         messages = []
 
@@ -96,6 +139,9 @@ class DeepSeekAdapter(ModelAdapter):
             "messages": messages,
             "stream": False,
         }
+
+        if self.max_output_tokens is not None:
+            payload["max_tokens"] = self.max_output_tokens
 
         try:
             async with httpx.AsyncClient(

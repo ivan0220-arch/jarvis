@@ -1,10 +1,12 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
+import math
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 
 MODEL_PRICING = {
@@ -62,6 +64,12 @@ class TokenUsageTracker:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_usage_agent ON token_usage(agent);
+
+                CREATE TABLE IF NOT EXISTS llm_budget_reservations (
+                    reservation_id TEXT PRIMARY KEY,
+                    estimated_cost_usd REAL NOT NULL,
+                    created_at TEXT NOT NULL
+                );
             """)
             conn.commit()
 
@@ -73,16 +81,62 @@ class TokenUsageTracker:
         tokens_out: int,
         task_id: str = "",
         is_peak: bool = False,
+        *,
+        pricing_override: tuple[float, float] | None = None,
+        reservation_id: str | None = None,
     ) -> float:
         pricing = MODEL_PRICING.get(model, MODEL_PRICING["deepseek-chat"])
         key_in = "input_peak" if is_peak else "input_offpeak"
         key_out = "output_peak" if is_peak else "output_offpeak"
+        if pricing_override is not None:
+            if (
+                not isinstance(pricing_override, tuple)
+                or len(pricing_override) != 2
+                or any(
+                    isinstance(rate, bool)
+                    or not isinstance(rate, (int, float))
+                    or not math.isfinite(rate)
+                    or rate <= 0
+                    for rate in pricing_override
+                )
+            ):
+                raise ValueError("Invalid model pricing")
+
+            input_rate, output_rate = pricing_override
+
+        else:
+            input_rate = pricing[key_in]
+            output_rate = pricing[key_out]
+
         cost = (
-            tokens_in / 1_000_000 * pricing[key_in]
-            + tokens_out / 1_000_000 * pricing[key_out]
+            tokens_in / 1_000_000 * input_rate
+            + tokens_out / 1_000_000 * output_rate
         )
 
         with closing(self._connect()) as conn:
+            if reservation_id is not None:
+                if (
+                    type(tokens_in) is not int
+                    or type(tokens_out) is not int
+                    or tokens_in < 0
+                    or tokens_out < 0
+                    or not math.isfinite(cost)
+                    or cost < 0
+                ):
+                    raise ValueError("Invalid token usage")
+
+                conn.execute("BEGIN IMMEDIATE")
+
+                reservation = conn.execute(
+                    "SELECT reservation_id "
+                    "FROM llm_budget_reservations "
+                    "WHERE reservation_id = ?",
+                    (reservation_id,),
+                ).fetchone()
+
+                if reservation is None:
+                    raise ValueError("Unknown budget reservation")
+
             conn.execute(
                 "INSERT INTO token_usage "
                 "(agent, model, tokens_in, tokens_out, cost_usd, task_id, created_at) "
@@ -92,7 +146,15 @@ class TokenUsageTracker:
                     task_id, datetime.now(timezone.utc).isoformat(),
                 ),
             )
+            if reservation_id is not None:
+                conn.execute(
+                    "DELETE FROM llm_budget_reservations "
+                    "WHERE reservation_id = ?",
+                    (reservation_id,),
+                )
+
             conn.commit()
+
         return cost
 
     def total_cost(self, agent: str | None = None, days: int = 1) -> float:
@@ -135,3 +197,110 @@ class TokenUsageTracker:
                 (f"-{days} days",),
             ).fetchall()
         return [dict(row) for row in rows]
+
+
+    def stats_by_model(self, days: int = 7) -> list[dict]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                '''
+                SELECT model, COUNT(*) AS calls,
+                       SUM(tokens_in) AS tin,
+                       SUM(tokens_out) AS tout,
+                       SUM(cost_usd) AS cost
+                FROM token_usage
+                WHERE datetime(created_at) >= datetime('now', ?)
+                GROUP BY model ORDER BY cost DESC
+                ''',
+                (f"-{days} days",),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+    @staticmethod
+    def _validate_amount(value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError("Invalid budget amount")
+
+    def reserve(
+        self,
+        estimated_cost_usd: float,
+        daily_budget_usd: float,
+    ) -> str | None:
+        self._validate_amount(estimated_cost_usd)
+        self._validate_amount(daily_budget_usd)
+
+        with closing(self._connect()) as conn:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+
+                spent = conn.execute(
+                    '''
+                    SELECT SUM(cost_usd) AS total
+                    FROM token_usage
+                    WHERE datetime(created_at)
+                    >= datetime('now', '-1 day')
+                    '''
+                ).fetchone()["total"] or 0.0
+
+                reserved = conn.execute(
+                    '''
+                    SELECT SUM(estimated_cost_usd) AS total
+                    FROM llm_budget_reservations
+                    '''
+                ).fetchone()["total"] or 0.0
+
+                if (
+                    spent + reserved + estimated_cost_usd
+                    > daily_budget_usd
+                ):
+                    return None
+
+                reservation_id = str(uuid4())
+
+                conn.execute(
+                    '''
+                    INSERT INTO llm_budget_reservations
+                    (reservation_id, estimated_cost_usd, created_at)
+                    VALUES (?, ?, ?)
+                    ''',
+                    (
+                        reservation_id,
+                        estimated_cost_usd,
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+
+                return reservation_id
+
+    def reserved_cost(self) -> float:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                '''
+                SELECT SUM(estimated_cost_usd) AS total
+                FROM llm_budget_reservations
+                '''
+            ).fetchone()
+
+        return float(row["total"] or 0.0)
+
+    def release_reservation(
+        self,
+        reservation_id: str,
+    ) -> bool:
+        with closing(self._connect()) as conn:
+            with conn:
+                result = conn.execute(
+                    '''
+                    DELETE FROM llm_budget_reservations
+                    WHERE reservation_id = ?
+                    ''',
+                    (reservation_id,),
+                )
+
+                return result.rowcount == 1

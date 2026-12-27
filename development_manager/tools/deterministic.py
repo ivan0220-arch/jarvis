@@ -148,6 +148,7 @@ class ProjectScanTool(Tool):
         max_depth: int = 20,
         max_total_bytes: int = MAX_SCAN_TOTAL_BYTES,
         max_imports: int = MAX_SCAN_IMPORTS,
+        source_only: bool = False,
     ) -> None:
         for name, value, minimum in (
             ("max_files", max_files, 1),
@@ -169,8 +170,12 @@ class ProjectScanTool(Tool):
         self.max_depth = max_depth
         self.max_total_bytes = max_total_bytes
         self.max_imports = max_imports
+        self._source_only = source_only
 
     async def run(self, request: ToolRequest) -> ToolResult:
+        return self._scan(request)
+
+    def _scan(self, request: ToolRequest) -> ToolResult:
         raw_root = request.arguments.get("root", ".")
 
         def failure(error: str) -> ToolResult:
@@ -190,6 +195,7 @@ class ProjectScanTool(Tool):
             return failure(str(exc))
 
         modules: dict[str, list[str]] = {}
+        sources: dict[str, str] = {}
         stack = [(root, 0)]
         visited_entries = 0
         total_bytes = 0
@@ -259,6 +265,11 @@ class ProjectScanTool(Tool):
                                 continue
                             return failure(str(exc))
 
+                        if self._source_only:
+                            sources[rel] = source
+                            modules[rel] = []
+                            continue
+
                         try:
                             tree = ast.parse(source)
                         except SyntaxError as exc:
@@ -295,6 +306,7 @@ class ProjectScanTool(Tool):
                 "root": str(Path(raw_root)),
                 "module_count": len(modules),
                 "modules": modules,
+                **({"sources": sources} if self._source_only else {}),
             },
         )
 
