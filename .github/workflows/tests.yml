@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, master, develop]
+    branches: [main, master, develop, feature/self-development]
   pull_request:
     branches: [main, master, develop]
   workflow_dispatch:
@@ -13,10 +13,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -28,6 +28,7 @@ jobs:
           pip install psutil fastapi starlette pydantic "uvicorn[standard]"
           pip install python-dotenv tzdata
           pip install python-telegram-bot
+          pip install pillow numpy opencv-python-headless paramiko
 
       - name: Run tests
         env:
