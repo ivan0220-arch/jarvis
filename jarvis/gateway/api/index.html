@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>J.A.R.V.I.S. Control Panel</title>
-<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="/assets/tailwind.css">
 <style>
   :root { --bg: #030a14; --panel: rgba(9, 22, 40, 0.72); --border: rgba(56, 189, 248, 0.22); }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: #e2e8f0; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }
-  .app-bg { position: fixed; inset: 0; z-index: 0; background: radial-gradient(circle at 75% 18%, rgba(37, 99, 235, .35), transparent 42%), radial-gradient(circle at 20% 80%, rgba(14, 165, 233, .18), transparent 45%), linear-gradient(135deg, #020610 0%, #061326 55%, #020610 100%); }
+  .app-bg { pointer-events: none; position: fixed; inset: 0; z-index: 0; background: radial-gradient(circle at 75% 18%, rgba(37, 99, 235, .35), transparent 42%), radial-gradient(circle at 20% 80%, rgba(14, 165, 233, .18), transparent 45%), linear-gradient(135deg, #020610 0%, #061326 55%, #020610 100%); }
   .app-bg::after { content: ""; position: absolute; inset: 0; background-image: url('bg.jpg'); background-size: cover; background-position: center; opacity: .28; mix-blend-mode: screen; }
   .glass { background: rgba(9, 22, 40, 0.92); border: 1px solid var(--border); box-shadow: 0 0 24px rgba(14, 165, 233, .08); }
   .glow-cyan { box-shadow: 0 0 18px rgba(56, 189, 248, .35); }
@@ -182,7 +182,36 @@
 <script>
 function $(id) { return document.getElementById(id); }
 async function api(url, opts={}) { const res = await fetch(url, opts); if (res.status === 401) { location.href = '/login'; throw new Error('401'); } return res; }
-async function logout() { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; }
+let logoutPending = false;
+
+async function logout() {
+    if (logoutPending) return;
+
+    logoutPending = true;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    try {
+        const res = await fetch('/api/auth/logout', {
+            method: 'POST',
+            signal: controller.signal
+        });
+
+        if (res.ok || res.status === 401) {
+            location.href = '/login';
+            return;
+        }
+
+        showToast('Ошибка', 'Не удалось завершить сессию');
+
+    } catch (error) {
+        showToast('Ошибка', 'Сервер не отвечает. Повторите выход.');
+    } finally {
+        clearTimeout(timer);
+        logoutPending = false;
+    }
+}
 function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
 
 function updateClock() { const now = new Date(); const pad = n => String(n).padStart(2, '0'); $('clock').textContent = `${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`; }
@@ -192,118 +221,1044 @@ const history = { cpu: [], ram: [], gpu: [], disk: [] };
 const MAX_POINTS = 30;
 function drawSpark(canvasId, data, color) { const canvas = $(canvasId); if (!canvas) return; const ctx = canvas.getContext('2d'); const w = canvas.width = canvas.clientWidth * 2; const h = canvas.height = 84; canvas.style.width = canvas.clientWidth + 'px'; canvas.style.height = '42px'; ctx.clearRect(0, 0, w, h); if (data.length < 2) return; ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.lineJoin = 'round'; data.forEach((v, i) => { const x = (i / (MAX_POINTS - 1)) * w; const y = h - (v / 100) * h * 0.85 - 6; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }); ctx.stroke(); }
 
-async function loadMetrics() { try { const res = await api('/api/system/stats'); if (!res.ok) return; const m = await res.json(); const cpu = m.cpu_usage_percent ?? 0; $('m-cpu').textContent = Math.round(cpu) + '%'; history.cpu.push(cpu); if (history.cpu.length > MAX_POINTS) history.cpu.shift(); drawSpark('spark-cpu', history.cpu, '#38bdf8'); const ram = m.ram_usage_percent ?? 0; $('m-ram').textContent = Math.round(ram) + '%'; history.ram.push(ram); if (history.ram.length > MAX_POINTS) history.ram.shift(); drawSpark('spark-ram', history.ram, '#22c55e'); const gpu = m.gpu_usage_percent ?? null; $('m-gpu').textContent = gpu !== null ? Math.round(gpu) + '%' : 'N/A'; history.gpu.push(gpu || 0); if (history.gpu.length > MAX_POINTS) history.gpu.shift(); drawSpark('spark-gpu', history.gpu, '#a855f7'); const disk = m.disk_usage_percent ?? null; $('m-disk').textContent = disk !== null ? Math.round(disk) + '%' : '—'; history.disk.push(disk || 0); if (history.disk.length > MAX_POINTS) history.disk.shift(); drawSpark('spark-disk', history.disk, '#f59e0b'); } catch (e) { console.warn(e); } }
+let metricsInFlight = false;
+
+function updateMetric(key, value, color, unavailable = '—') {
+    const valid =
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= 100;
+
+    const samples = history[key];
+
+    $('m-' + key).textContent = valid
+        ? Math.round(value) + '%'
+        : unavailable;
+
+    if (valid) {
+        samples.push(value);
+
+        if (samples.length > MAX_POINTS) {
+            samples.shift();
+        }
+    } else {
+        samples.length = 0;
+    }
+
+    drawSpark('spark-' + key, samples, color);
+}
+
+function renderMetrics(data, unavailable = false) {
+    updateMetric('cpu', data?.cpu_usage_percent, '#38bdf8');
+    updateMetric('ram', data?.ram_usage_percent, '#22c55e');
+
+    updateMetric(
+        'gpu',
+        data?.gpu_usage_percent,
+        '#a855f7',
+        unavailable ? '—' : 'N/A'
+    );
+
+    updateMetric('disk', data?.disk_usage_percent, '#f59e0b');
+    renderResourcesDetailed(data, unavailable);
+}
+
+async function loadMetrics() {
+    if (metricsInFlight) return;
+
+    metricsInFlight = true;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+
+    try {
+        const res = await api('/api/system/stats', {
+            signal: controller.signal
+        });
+
+        if (!res.ok) {
+            throw new Error('Metrics HTTP ' + res.status);
+        }
+
+        const data = await res.json();
+
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            throw new Error('Invalid metrics response');
+        }
+
+        renderMetrics(data);
+
+    } catch (error) {
+        renderMetrics(null, true);
+        console.warn('Metrics unavailable:', error.message);
+
+    } finally {
+        clearTimeout(timer);
+        metricsInFlight = false;
+    }
+}
 loadMetrics(); setInterval(loadMetrics, 2000);
 
-async function loadAgents() { try { const res = await api('/api/agents/status'); const data = await res.json(); $('agents-count').textContent = data.agents.length; const list = $('agents-list'); list.innerHTML = ''; data.agents.forEach(a => { const ready = a.label === 'Готов'; list.innerHTML += `<div class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5"><div class="flex items-center gap-2"><span class="${ready ? 'text-emerald-400' : 'text-slate-500'}">●</span><span>${esc(a.name)}</span></div><span class="${ready ? 'badge-ready' : 'text-xs text-slate-400'}">${esc(a.label)}</span></div>`; }); } catch (e) { console.warn(e); } }
+const agentStates = new Map([
+    ['running', ['Работает', 'text-emerald-400', 'badge-ready']],
+    ['ready', ['Готов к запуску', 'text-sky-400', 'text-xs text-sky-400']],
+    ['initializing', ['Инициализация', 'text-yellow-400', 'text-xs text-yellow-400']],
+    ['stopping', ['Останавливается', 'text-yellow-400', 'text-xs text-yellow-400']],
+    ['stopped', ['Остановлен', 'text-slate-400', 'text-xs text-slate-400']],
+    ['created', ['Создан', 'text-slate-400', 'text-xs text-slate-400']],
+    ['failed', ['Ошибка', 'text-red-400', 'text-xs text-red-400']]
+]);
+
+let agentsRequest = null;
+
+function getAgentStatus(state) {
+    return agentStates.get(state) || [
+        'Неизвестно',
+        'text-slate-400',
+        'text-xs text-slate-400'
+    ];
+}
+
+function renderAgents(agents) {
+    $('agents-count').textContent = agents.length;
+
+    const compact = $('agents-list');
+    const detailed = $('agents-detailed');
+
+    if (!agents.length) {
+        const message = '<p class="text-slate-500">Агенты не зарегистрированы</p>';
+        compact.innerHTML = message;
+        detailed.innerHTML = message;
+        return;
+    }
+
+    compact.innerHTML = agents.map(agent => {
+        const [label, dotClass, badgeClass] = getAgentStatus(agent.state);
+
+        return `
+            <div class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5">
+                <div class="flex items-center gap-2">
+                    <span class="${dotClass}">●</span>
+                    <span>${esc(agent.name)}</span>
+                </div>
+                <span class="${badgeClass}">${esc(label)}</span>
+            </div>
+        `;
+    }).join('');
+
+    detailed.innerHTML = agents.map(agent => {
+        const [label, dotClass, badgeClass] = getAgentStatus(agent.state);
+
+        return `
+            <div class="glass rounded-2xl p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-lg font-bold">${esc(agent.name)}</h3>
+                    <span class="${badgeClass}">${esc(label)}</span>
+                </div>
+                <p class="text-sm text-slate-400">${esc(agent.description)}</p>
+                <p class="text-xs text-slate-500 mt-3 font-mono">
+                    state: ${esc(agent.state)}
+                </p>
+            </div>
+        `;
+    }).join('');
+}
+
+function renderAgentsUnavailable() {
+    $('agents-count').textContent = '—';
+
+    const message = '<p class="text-red-400">Данные недоступны</p>';
+
+    $('agents-list').innerHTML = message;
+    $('agents-detailed').innerHTML = message;
+}
+
+function refreshAgents() {
+    if (agentsRequest) return agentsRequest;
+
+    agentsRequest = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+
+        try {
+            const res = await api('/api/agents/status', {
+                signal: controller.signal
+            });
+
+            if (!res.ok) {
+                throw new Error('Agents HTTP ' + res.status);
+            }
+
+            const data = await res.json();
+
+            if (
+                !Array.isArray(data?.agents) ||
+                data.agents.some(agent =>
+                    !agent || typeof agent !== 'object'
+                )
+            ) {
+                throw new Error('Invalid agents response');
+            }
+
+            renderAgents(data.agents);
+
+        } catch (error) {
+            renderAgentsUnavailable();
+            console.warn('Agents unavailable:', error.message);
+
+        } finally {
+            clearTimeout(timer);
+            agentsRequest = null;
+        }
+    })();
+
+    return agentsRequest;
+}
+
+async function loadAgents() {
+    return refreshAgents();
+}
 loadAgents(); setInterval(loadAgents, 5000);
 
-async function loadTasks() { try { const res = await api('/api/tasks'); const data = await res.json(); $('tasks-count').textContent = data.tasks.length; const list = $('tasks-list'); if (!data.tasks.length) { list.innerHTML = '<p class="text-slate-500">Задач пока нет</p>'; return; } list.innerHTML = data.tasks.slice(0, 8).map(t => `<div class="p-2 rounded-lg bg-white/5"><div class="flex justify-between"><span class="font-medium">${esc(t.description)}</span><span class="${t.success ? 'text-emerald-400' : 'text-red-400'}">${t.success ? '✅' : '❌'}</span></div><div class="text-xs text-slate-400 mt-1">${esc(t.agent)} · ${esc(t.task_id)}</div></div>`).join(''); const logs = $('logs-list'); logs.innerHTML = data.tasks.slice(0, 8).map(t => { const time = (t.created_at || '').slice(11, 16); return `<div class="flex gap-2"><span class="${t.success ? 'text-emerald-400' : 'text-red-400'}">${t.success ? '✔' : '✖'}</span><span class="text-slate-400">${time}</span><span>${esc(t.agent)}: ${esc(t.description)}</span></div>`; }).join(''); } catch (e) { console.warn(e); } }
+let tasksRequest = null;
+
+function taskTime(task, full = false) {
+    if (typeof task.created_at !== 'string') return '—';
+
+    return task.created_at.slice(11, full ? 19 : 16) || '—';
+}
+
+function taskErrorHtml(task) {
+    if (task.success !== false) return '';
+
+    const message =
+        typeof task.error === 'string' && task.error.trim()
+            ? task.error
+            : 'Причина ошибки не указана';
+
+    return `<p class="text-xs text-red-400 mt-1 break-words">${esc(message)}</p>`;
+}
+
+function renderTasks(tasks) {
+    $('tasks-count').textContent = tasks.length;
+
+    const compact = $('tasks-list');
+    const detailed = $('tasks-full-table');
+    const logs = $('logs-list');
+
+    if (!tasks.length) {
+        compact.innerHTML =
+            '<p class="text-slate-500">Задач пока нет</p>';
+
+        detailed.innerHTML =
+            '<tr><td colspan="5" class="p-3 text-slate-500">Задач пока нет</td></tr>';
+
+        logs.innerHTML =
+            '<p class="text-slate-500">Событий пока нет</p>';
+
+        return;
+    }
+
+    compact.innerHTML = tasks.slice(0, 8).map(task => `
+        <div class="p-2 rounded-lg bg-white/5">
+            <div class="flex justify-between">
+                <span class="font-medium">
+                    ${esc(task.description)}
+                </span>
+                <span class="${task.success ? 'text-emerald-400' : 'text-red-400'}">
+                    ${task.success ? '✅' : '❌'}
+                </span>
+            </div>
+
+            <div class="text-xs text-slate-400 mt-1">
+                ${esc(task.agent)} · ${esc(task.task_id)}
+            </div>
+
+            ${taskErrorHtml(task)}
+        </div>
+    `).join('');
+
+    detailed.innerHTML = tasks.map(task => `
+        <tr class="border-b border-gray-700/50 hover:bg-white/5">
+            <td class="p-2">
+                ${task.success ? '✅' : '❌'}
+            </td>
+            <td class="p-2 font-mono text-xs">
+                ${esc(task.task_id)}
+            </td>
+            <td class="p-2">
+                ${esc(task.agent)}
+            </td>
+            <td class="p-2">
+                ${esc(task.description)}
+                ${taskErrorHtml(task)}
+            </td>
+            <td class="p-2 text-slate-500">
+                ${esc(taskTime(task, true))}
+            </td>
+        </tr>
+    `).join('');
+
+    logs.innerHTML = tasks.slice(0, 8).map(task => `
+        <div class="flex gap-2">
+            <span class="${task.success ? 'text-emerald-400' : 'text-red-400'}">
+                ${task.success ? '✔' : '✖'}
+            </span>
+            <span class="text-slate-400">
+                ${esc(taskTime(task))}
+            </span>
+            <div>
+                <span>${esc(task.agent)}: ${esc(task.description)}</span>
+                ${taskErrorHtml(task)}
+            </div>
+        </div>
+    `).join('');
+}
+
+function renderTasksUnavailable() {
+    $('tasks-count').textContent = '—';
+
+    const message = '<p class="text-red-400">Данные недоступны</p>';
+
+    $('tasks-list').innerHTML = message;
+    $('logs-list').innerHTML = message;
+
+    $('tasks-full-table').innerHTML =
+        '<tr><td colspan="5" class="p-3 text-red-400">Данные недоступны</td></tr>';
+}
+
+function refreshTasks() {
+    if (tasksRequest) return tasksRequest;
+
+    tasksRequest = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+
+        try {
+            const res = await api('/api/tasks', {
+                signal: controller.signal
+            });
+
+            if (!res.ok) {
+                throw new Error('Tasks HTTP ' + res.status);
+            }
+
+            const data = await res.json();
+
+            if (
+                !Array.isArray(data?.tasks) ||
+                data.tasks.some(task =>
+                    !task ||
+                    typeof task !== 'object' ||
+                    typeof task.success !== 'boolean'
+                )
+            ) {
+                throw new Error('Invalid tasks response');
+            }
+
+            renderTasks(data.tasks);
+
+        } catch (error) {
+            renderTasksUnavailable();
+            console.warn('Tasks unavailable:', error.message);
+
+        } finally {
+            clearTimeout(timer);
+            tasksRequest = null;
+        }
+    })();
+
+    return tasksRequest;
+}
+
+async function loadTasks() {
+    return refreshTasks();
+}
 loadTasks(); setInterval(loadTasks, 10000);
 
-async function loadApprovals() { try { const res = await api('/api/approvals'); const data = await res.json(); const section = $('approval-section'); const list = $('approvals-list'); if (!data.pending.length) { section.classList.add('hidden'); return; } section.classList.remove('hidden'); list.innerHTML = data.pending.map(req => `<div class="bg-gray-800/60 p-3 rounded border border-yellow-600/40 flex items-center justify-between gap-3"><div><p class="text-sm font-semibold">${esc(req.reason)}</p><p class="text-xs text-slate-400 font-mono">ID: ${esc(req.request_id)}</p></div><div class="flex gap-2"><button onclick="resolveApproval('${esc(req.request_id)}', 'grant')" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold">Одобрить</button><button onclick="resolveApproval('${esc(req.request_id)}', 'reject')" class="bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold">Отклонить</button></div></div>`).join(''); } catch (e) { console.warn(e); } }
-async function resolveApproval(id, action) { await fetch(`/api/approvals/${id}/${action}`, { method: 'POST' }); loadApprovals(); loadTasks(); }
+let approvalsRequest = null;
+
+const approvalIds = new Set();
+const approvalButtons = new Map();
+const approvalActionsInFlight = new Set();
+
+function setApprovalButtonsDisabled(id, disabled) {
+    for (const button of approvalButtons.get(id) || []) {
+        button.disabled = disabled;
+    }
+}
+
+function renderApprovals(pending) {
+    const section = $('approval-section');
+    const list = $('approvals-list');
+
+    approvalIds.clear();
+    approvalButtons.clear();
+    list.replaceChildren();
+
+    if (!pending.length) {
+        section.classList.add('hidden');
+        return;
+    }
+
+    section.classList.remove('hidden');
+
+    for (const request of pending) {
+        const id = request.request_id;
+
+        approvalIds.add(id);
+
+        const card = document.createElement('div');
+        card.className =
+            'bg-gray-800/60 p-3 rounded border border-yellow-600/40 flex items-center justify-between gap-3';
+
+        const info = document.createElement('div');
+
+        const reason = document.createElement('p');
+        reason.className = 'text-sm font-semibold';
+        reason.textContent = String(request.reason ?? '');
+
+        const identifier = document.createElement('p');
+        identifier.className = 'text-xs text-slate-400 font-mono';
+        identifier.textContent = 'ID: ' + id;
+
+        info.append(reason, identifier);
+
+        const actions = document.createElement('div');
+        actions.className = 'flex gap-2';
+
+        const grant = document.createElement('button');
+        grant.type = 'button';
+        grant.textContent = 'Одобрить';
+        grant.className =
+            'bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1 rounded font-bold';
+
+        const reject = document.createElement('button');
+        reject.type = 'button';
+        reject.textContent = 'Отклонить';
+        reject.className =
+            'bg-red-600 hover:bg-red-500 text-xs px-3 py-1 rounded font-bold';
+
+        grant.addEventListener('click', () => {
+            resolveApproval(id, 'grant');
+        });
+
+        reject.addEventListener('click', () => {
+            resolveApproval(id, 'reject');
+        });
+
+        approvalButtons.set(id, [grant, reject]);
+
+        setApprovalButtonsDisabled(
+            id,
+            approvalActionsInFlight.has(id)
+        );
+
+        actions.append(grant, reject);
+        card.append(info, actions);
+        list.appendChild(card);
+    }
+}
+
+function renderApprovalsUnavailable() {
+    approvalIds.clear();
+    approvalButtons.clear();
+
+    $('approval-section').classList.remove('hidden');
+
+    const message = document.createElement('p');
+    message.className = 'text-red-400';
+    message.textContent = 'Данные недоступны';
+
+    $('approvals-list').replaceChildren(message);
+}
+
+function loadApprovals() {
+    if (approvalsRequest) return approvalsRequest;
+
+    approvalIds.clear();
+
+    for (const id of approvalButtons.keys()) {
+        setApprovalButtonsDisabled(id, true);
+    }
+
+    approvalsRequest = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+
+        try {
+            const res = await api('/api/approvals', {
+                signal: controller.signal
+            });
+
+            if (!res.ok) {
+                throw new Error('Approvals HTTP ' + res.status);
+            }
+
+            const data = await res.json();
+
+            if (
+                !Array.isArray(data?.pending) ||
+                data.pending.some(request =>
+                    !request ||
+                    typeof request.request_id !== 'string' ||
+                    !request.request_id.trim()
+                )
+            ) {
+                throw new Error('Invalid approvals response');
+            }
+
+            const ids = data.pending.map(request => request.request_id);
+
+            if (new Set(ids).size !== ids.length) {
+                throw new Error('Duplicate approval IDs');
+            }
+
+            renderApprovals(data.pending);
+
+        } catch (error) {
+            renderApprovalsUnavailable();
+            console.warn('Approvals unavailable:', error.message);
+
+        } finally {
+            clearTimeout(timer);
+            approvalsRequest = null;
+        }
+    })();
+
+    return approvalsRequest;
+}
+async function resolveApproval(id, action) {
+    if (
+        typeof id !== 'string' ||
+        !approvalIds.has(id) ||
+        approvalActionsInFlight.has(id) ||
+        !['grant', 'reject'].includes(action)
+    ) {
+        return;
+    }
+
+    approvalActionsInFlight.add(id);
+    setApprovalButtonsDisabled(id, true);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+
+    try {
+        const url =
+            '/api/approvals/' +
+            encodeURIComponent(id) +
+            '/' +
+            action;
+
+        const res = await api(url, {
+            method: 'POST',
+            signal: controller.signal
+        });
+
+        if (!res.ok) {
+            throw new Error('Approval HTTP ' + res.status);
+        }
+
+        const data = await res.json();
+
+        if (data?.request_id !== id) {
+            throw new Error('Approval ID mismatch');
+        }
+
+        if (data.status === 'granted') {
+            showToast(
+                'Подтверждение',
+                action === 'grant'
+                    ? 'Операция одобрена'
+                    : 'Запрос одобрен сервером'
+            );
+        } else if (data.status === 'rejected') {
+            showToast(
+                'Подтверждение',
+                action === 'reject'
+                    ? 'Операция отклонена'
+                    : 'Запрос отклонён сервером'
+            );
+        } else {
+            throw new Error('Unconfirmed approval status');
+        }
+
+    } catch (error) {
+        showToast('Ошибка', 'Решение не подтверждено сервером');
+
+    } finally {
+        clearTimeout(timer);
+
+        try {
+            if (approvalsRequest) {
+                await approvalsRequest;
+            }
+
+            await loadApprovals();
+
+        } finally {
+            approvalActionsInFlight.delete(id);
+
+            if (approvalIds.has(id)) {
+                setApprovalButtonsDisabled(id, false);
+            }
+        }
+
+        loadTasks();
+    }
+}
 loadApprovals(); setInterval(loadApprovals, 5000);
 
 async function loadUsage() { try { const res = await api('/api/usage/stats'); if (!res.ok) return; const data = await res.json(); $('usage-cost').textContent = '$' + data.total_cost_usd.toFixed(4); $('usage-tin').textContent = data.total_tokens.tokens_in; $('usage-tout').textContent = data.total_tokens.tokens_out; } catch (e) { console.warn(e); } }
 loadUsage(); setInterval(loadUsage, 15000);
 
-async function sendCommand() { const input = $('cmd-input'); const text = input.value.trim(); if (!text) return; input.value = ''; try { const res = await api('/api/command', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) }); const data = await res.json(); showToast('JARVIS', data.success ? data.response : ('Ошибка: ' + data.error)); } catch (e) { showToast('Ошибка', String(e)); } }
+let commandInFlight = false;
+
+function beginCommand() {
+    commandInFlight = true;
+
+    const buttons = Array.from(document.querySelectorAll(
+        'button[onclick*="sendCommand("], button[onclick*="sendChat("]'
+    )).map(button => ({
+        button,
+        disabled: button.disabled
+    }));
+
+    for (const item of buttons) {
+        item.button.disabled = true;
+    }
+
+    return buttons;
+}
+
+function endCommand(buttons) {
+    for (const item of buttons) {
+        item.button.disabled = item.disabled;
+    }
+
+    commandInFlight = false;
+}
+
+async function executeCommand(text) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 190000);
+
+    const uncertain =
+        'Результат не подтверждён. Проверьте состояние перед повторной отправкой.';
+
+    try {
+        const res = await api('/api/command', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ text }),
+            signal: controller.signal
+        });
+
+        if (res.status === 504) {
+            return {
+                success: false,
+                message: 'Время выполнения истекло. ' + uncertain
+            };
+        }
+
+        if (!res.ok) {
+            return {
+                success: false,
+                message: 'Ошибка HTTP ' + res.status + '. ' + uncertain
+            };
+        }
+
+        const data = await res.json();
+
+        if (
+            !data ||
+            typeof data.success !== 'boolean' ||
+            typeof data.response !== 'string'
+        ) {
+            throw new Error('Invalid command response');
+        }
+
+        if (!data.success) {
+            return {
+                success: false,
+                message: 'Ошибка: ' + (
+                    typeof data.error === 'string' && data.error
+                        ? data.error
+                        : data.response
+                )
+            };
+        }
+
+        return {
+            success: true,
+            message: data.response
+        };
+
+    } catch (error) {
+        return {
+            success: false,
+            message: error.name === 'AbortError'
+                ? 'Время ожидания ответа истекло. ' + uncertain
+                : uncertain
+        };
+
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function sendCommand() {
+    const input = $('cmd-input');
+    const original = input.value;
+    const text = original.trim();
+
+    if (!text || commandInFlight) return;
+
+    const buttons = beginCommand();
+
+    try {
+        const result = await executeCommand(text);
+
+        if (result.success && input.value === original) {
+            input.value = '';
+        }
+
+        showToast(
+            result.success ? 'JARVIS' : 'Ошибка',
+            result.message
+        );
+
+    } finally {
+        endCommand(buttons);
+    }
+}
 $('cmd-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendCommand(); });
 
 function showToast(title, text) { const el = document.createElement('div'); el.className = 'toast glass rounded-xl p-3 text-sm border-l-4 border-sky-400 max-w-sm'; el.innerHTML = `<p class="font-bold text-sky-300">${esc(title)}</p><p class="text-slate-300 mt-1 break-words">${esc(text)}</p>`; $('toasts').appendChild(el); setTimeout(() => el.remove(), 6000); }
 
 // ========== CHAT ==========
+function appendChatMessage(container, sender, message, failed = false) {
+    const box = document.createElement('div');
+
+    if (failed) {
+        box.className = 'bg-red-900/50 p-3 rounded-lg';
+    } else if (sender === 'Вы') {
+        box.className = 'bg-sky-500/20 p-3 rounded-lg ml-12';
+    } else {
+        box.className = 'bg-gray-800/60 p-3 rounded-lg mr-12';
+    }
+
+    const title = document.createElement('p');
+    title.className = sender === 'Вы'
+        ? 'text-xs text-sky-300 mb-1'
+        : 'text-xs text-emerald-300 mb-1';
+
+    title.textContent = sender;
+
+    const content = document.createElement('p');
+    content.className = 'text-sm whitespace-pre-wrap break-words';
+    content.textContent = message;
+
+    box.append(title, content);
+    container.appendChild(box);
+
+    container.scrollTop = container.scrollHeight;
+}
+
 async function sendChat() {
-  const input = $('chat-input'); const text = input.value.trim(); if (!text) return; input.value = '';
-  const history = $('chat-history');
-  if (history.querySelector('p.text-slate-500')) history.innerHTML = '';
-  history.innerHTML += `<div class="bg-sky-500/20 p-3 rounded-lg ml-12"><p class="text-xs text-sky-300 mb-1">Вы</p><p class="text-sm">${esc(text)}</p></div>`;
-  history.scrollTop = history.scrollHeight;
-  try {
-    const res = await api('/api/command', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) });
-    const data = await res.json();
-    const response = data.success ? data.response : ('Ошибка: ' + data.error);
-    history.innerHTML += `<div class="bg-gray-800/60 p-3 rounded-lg mr-12"><p class="text-xs text-emerald-300 mb-1">J.A.R.V.I.S.</p><p class="text-sm whitespace-pre-wrap">${esc(response)}</p></div>`;
-    history.scrollTop = history.scrollHeight;
-  } catch (e) {
-    history.innerHTML += `<div class="bg-red-900/50 p-3 rounded-lg"><p class="text-sm">Ошибка: ${esc(e)}</p></div>`;
-  }
+    const input = $('chat-input');
+    const original = input.value;
+    const text = original.trim();
+
+    if (!text || commandInFlight) return;
+
+    const buttons = beginCommand();
+
+    try {
+        const container = $('chat-history');
+
+        if (container.querySelector('p.text-slate-500')) {
+            container.replaceChildren();
+        }
+
+        appendChatMessage(container, 'Вы', text);
+
+        const result = await executeCommand(text);
+
+        if (result.success && input.value === original) {
+            input.value = '';
+        }
+
+        appendChatMessage(
+            container,
+            result.success ? 'J.A.R.V.I.S.' : 'Ошибка',
+            result.message,
+            !result.success
+        );
+
+    } finally {
+        endCommand(buttons);
+    }
 }
 $('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
 
 // ========== AGENTS (detailed) ==========
 async function loadAgentsDetailed() {
-  try {
-    const res = await api('/api/agents/status'); const data = await res.json();
-    const list = $('agents-detailed');
-    list.innerHTML = data.agents.map(a => {
-      const ready = a.label === 'Готов';
-      return `<div class="glass rounded-2xl p-5"><div class="flex items-center justify-between mb-3"><h3 class="text-lg font-bold">${esc(a.name)}</h3><span class="${ready ? 'badge-ready' : 'text-xs text-slate-400'}">${esc(a.label)}</span></div><p class="text-sm text-slate-400">${esc(a.description)}</p><p class="text-xs text-slate-500 mt-3 font-mono">state: ${esc(a.state)}</p></div>`;
-    }).join('');
-  } catch (e) { console.warn(e); }
+    return refreshAgents();
 }
 
 // ========== TASKS (full) ==========
 async function loadTasksFull() {
-  try {
-    const res = await api('/api/tasks'); const data = await res.json();
-    const tbody = $('tasks-full-table');
-    if (!data.tasks.length) { tbody.innerHTML = '<tr><td colspan="5" class="p-3 text-slate-500">Задач пока нет</td></tr>'; return; }
-    tbody.innerHTML = data.tasks.map(t => {
-      const time = (t.created_at || '').slice(11, 19);
-      return `<tr class="border-b border-gray-700/50 hover:bg-white/5"><td class="p-2">${t.success ? '✅' : '❌'}</td><td class="p-2 font-mono text-xs">${esc(t.task_id)}</td><td class="p-2">${esc(t.agent)}</td><td class="p-2">${esc(t.description)}</td><td class="p-2 text-slate-500">${esc(time)}</td></tr>`;
-    }).join('');
-  } catch (e) { console.warn(e); }
+    return refreshTasks();
 }
 
 // ========== RESOURCES (detailed) ==========
-async function loadResourcesDetailed() {
-  try {
-    const res = await api('/api/system/stats'); const m = await res.json();
+function resourcePercent(value) {
+    return typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= 100
+        ? Math.round(value) + '%'
+        : '—';
+}
+
+function resourceGB(value) {
+    return typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0
+        ? value + ' ГБ'
+        : '—';
+}
+
+function resourceText(value) {
+    return typeof value === 'string' && value.trim()
+        ? value
+        : '—';
+}
+
+function renderResourcesDetailed(data, unavailable = false) {
     const el = $('resources-detailed');
-    const disk = m.disk_usage_percent != null ? Math.round(m.disk_usage_percent) + '%' : '—';
-    el.innerHTML = `<div class="grid grid-cols-2 md:grid-cols-3 gap-4">
-      <div><p class="text-slate-400 text-xs">CPU</p><p class="text-2xl font-bold">${Math.round(m.cpu_usage_percent)}%</p></div>
-      <div><p class="text-slate-400 text-xs">RAM</p><p class="text-2xl font-bold">${Math.round(m.ram_usage_percent)}%</p></div>
-      <div><p class="text-slate-400 text-xs">Диск</p><p class="text-2xl font-bold">${disk}</p></div>
-      <div><p class="text-slate-400 text-xs">RAM всего</p><p>${esc(m.ram_total_gb)} ГБ</p></div>
-      <div><p class="text-slate-400 text-xs">RAM свободно</p><p>${esc(m.ram_available_gb)} ГБ</p></div>
-      <div><p class="text-slate-400 text-xs">ОС</p><p>${esc(m.os)} ${esc(m.os_version)}</p></div>
-      <div><p class="text-slate-400 text-xs">Машина</p><p>${esc(m.machine)}</p></div>
-      <div><p class="text-slate-400 text-xs">Процессор</p><p class="text-xs">${esc(m.processor || '—')}</p></div>
-      <div><p class="text-slate-400 text-xs">Пользователь</p><p>${esc(m.username)}</p></div>
-    </div><div class="mt-4 pt-4 border-t border-gray-700"><p class="text-slate-400 text-xs mb-2">Диски</p><pre class="text-xs text-slate-400 whitespace-pre-wrap font-mono">${esc(m.disk_info || '—')}</pre></div>`;
-  } catch (e) { console.warn(e); }
+
+    if (unavailable || !data) {
+        el.textContent = 'Данные недоступны';
+        return;
+    }
+
+    el.innerHTML = `
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+            <div>
+                <p class="text-slate-400 text-xs">CPU</p>
+                <p class="text-2xl font-bold">${resourcePercent(data.cpu_usage_percent)}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">RAM</p>
+                <p class="text-2xl font-bold">${resourcePercent(data.ram_usage_percent)}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">Диск</p>
+                <p class="text-2xl font-bold">${resourcePercent(data.disk_usage_percent)}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">RAM всего</p>
+                <p>${resourceGB(data.ram_total_gb)}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">RAM свободно</p>
+                <p>${resourceGB(data.ram_available_gb)}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">ОС</p>
+                <p>${esc(resourceText(data.os))} ${esc(resourceText(data.os_version))}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">Архитектура</p>
+                <p>${esc(resourceText(data.machine))}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">Процессор</p>
+                <p class="text-xs">${esc(resourceText(data.processor))}</p>
+            </div>
+            <div>
+                <p class="text-slate-400 text-xs">Пользователь</p>
+                <p>${esc(resourceText(data.username))}</p>
+            </div>
+        </div>
+
+        <div class="mt-4 pt-4 border-t border-gray-700">
+            <p class="text-slate-400 text-xs mb-2">Диски</p>
+            <pre class="text-xs text-slate-400 whitespace-pre-wrap font-mono">${esc(resourceText(data.disk_info))}</pre>
+        </div>
+    `;
+}
+
+async function loadResourcesDetailed() {
+    return loadMetrics();
 }
 
 // ========== LOGS ==========
-async function loadLogs() {
-  try {
-    const res = await api('/api/logs?lines=200'); const data = await res.json();
-    const viewer = $('logs-viewer');
-    if (!data.logs || data.logs.length === 0) { viewer.textContent = 'Журнал пуст или не найден: ' + (data.path || 'logs/jarvis.log'); return; }
-    viewer.textContent = data.logs.join('\n');
-  } catch (e) { $('logs-viewer').textContent = 'Ошибка: ' + e; }
+let logsRequest = null;
+
+function loadLogs() {
+    if (logsRequest) return logsRequest;
+
+    logsRequest = (async () => {
+        const viewer = $('logs-viewer');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+
+        try {
+            const res = await api('/api/logs?lines=200', {
+                signal: controller.signal
+            });
+
+            if (!res.ok) {
+                viewer.textContent = 'Журнал недоступен';
+                return;
+            }
+
+            let data;
+
+            try {
+                data = await res.json();
+            } catch (error) {
+                if (error instanceof SyntaxError) {
+                    viewer.textContent = 'Некорректный ответ журнала';
+                    return;
+                }
+
+                throw error;
+            }
+
+            if (
+                !data ||
+                typeof data !== 'object' ||
+                Array.isArray(data)
+            ) {
+                viewer.textContent = 'Некорректный ответ журнала';
+                return;
+            }
+
+            if (typeof data.error === 'string' && data.error) {
+                viewer.textContent = 'Ошибка чтения журнала: ' + data.error;
+                return;
+            }
+
+            if (
+                !Array.isArray(data.logs) ||
+                data.logs.some(line => typeof line !== 'string')
+            ) {
+                viewer.textContent = 'Некорректный ответ журнала';
+                return;
+            }
+
+            if (data.logs.length === 0) {
+                const path =
+                    typeof data.path === 'string'
+                        ? data.path
+                        : 'logs/jarvis.log';
+
+                viewer.textContent = 'Журнал пуст или не найден: ' + path;
+                return;
+            }
+
+            viewer.textContent = data.logs.join('\n');
+
+        } catch (error) {
+            viewer.textContent = 'Журнал недоступен';
+
+        } finally {
+            clearTimeout(timer);
+            logsRequest = null;
+        }
+    })();
+
+    return logsRequest;
 }
 
 // ========== SETTINGS ==========
-async function loadSettingsSummary() {
-  try {
-    const res = await api('/api/settings/summary'); const s = await res.json();
-    const mark = v => v ? '<span class="text-emerald-400">✅ да</span>' : '<span class="text-slate-500">❌ нет</span>';
-    $('settings-summary').innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <div><p class="text-slate-400 text-xs">Приложение</p><p>${esc(s.app_name)}</p></div>
-      <div><p class="text-slate-400 text-xs">Версия</p><p>${esc(s.version)}</p></div>
-      <div><p class="text-slate-400 text-xs">Окружение</p><p>${esc(s.environment)}</p></div>
-      <div><p class="text-slate-400 text-xs">Аутентификация</p><p>${mark(s.auth_enabled)}</p></div>
-      <div><p class="text-slate-400 text-xs">Telegram</p><p>${mark(s.telegram_configured)}</p></div>
-      <div><p class="text-slate-400 text-xs">DeepSeek</p><p>${mark(s.deepseek_configured)}</p></div>
-      <div><p class="text-slate-400 text-xs">GitHub</p><p>${mark(s.github_configured)}</p></div>
-      <div><p class="text-slate-400 text-xs">Дневной бюджет LLM</p><p>$${esc(s.daily_budget_usd)}</p></div>
-      <div><p class="text-slate-400 text-xs">Инструментов</p><p>${esc(s.tools_count)}</p></div>
-    </div>`;
-  } catch (e) { console.warn(e); }
+let settingsRequest = null;
+
+function settingsFlag(value) {
+    if (value === true) {
+        return '<span class="text-emerald-400">✅ да</span>';
+    }
+
+    if (value === false) {
+        return '<span class="text-slate-500">❌ нет</span>';
+    }
+
+    return '<span class="text-yellow-400">Неизвестно</span>';
+}
+
+function settingsValue(value) {
+    if (typeof value === 'string' && value.trim()) {
+        return value;
+    }
+
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(value);
+    }
+
+    return '—';
+}
+
+function loadSettingsSummary() {
+    if (settingsRequest) return settingsRequest;
+
+    settingsRequest = (async () => {
+        const el = $('settings-summary');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+
+        try {
+            const res = await api('/api/settings/summary', {
+                signal: controller.signal
+            });
+
+            if (!res.ok) {
+                throw new Error('Settings HTTP ' + res.status);
+            }
+
+            const s = await res.json();
+
+            if (
+                !s ||
+                typeof s !== 'object' ||
+                Array.isArray(s)
+            ) {
+                throw new Error('Invalid settings response');
+            }
+
+            const budget = settingsValue(s.daily_budget_usd);
+
+            el.innerHTML = `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div><p class="text-slate-400 text-xs">Приложение</p><p>${esc(settingsValue(s.app_name))}</p></div>
+                    <div><p class="text-slate-400 text-xs">Версия</p><p>${esc(settingsValue(s.version))}</p></div>
+                    <div><p class="text-slate-400 text-xs">Окружение</p><p>${esc(settingsValue(s.environment))}</p></div>
+                    <div><p class="text-slate-400 text-xs">Аутентификация</p><p>${settingsFlag(s.auth_enabled)}</p></div>
+                    <div><p class="text-slate-400 text-xs">Telegram</p><p>${settingsFlag(s.telegram_configured)}</p></div>
+                    <div><p class="text-slate-400 text-xs">DeepSeek</p><p>${settingsFlag(s.deepseek_configured)}</p></div>
+                    <div><p class="text-slate-400 text-xs">GitHub</p><p>${settingsFlag(s.github_configured)}</p></div>
+                    <div><p class="text-slate-400 text-xs">Дневной бюджет LLM</p><p>${budget === '—' ? '—' : '$' + esc(budget)}</p></div>
+                    <div><p class="text-slate-400 text-xs">Инструментов</p><p>${esc(settingsValue(s.tools_count))}</p></div>
+                </div>
+            `;
+
+        } catch (error) {
+            el.textContent = 'Данные недоступны';
+
+        } finally {
+            clearTimeout(timer);
+            settingsRequest = null;
+        }
+    })();
+
+    return settingsRequest;
 }
 
 // ========== VIEW SWITCHING ==========
@@ -328,13 +1283,258 @@ document.querySelectorAll('.sidebar-item').forEach(el => {
 
 // ========== WEBSOCKET ==========
 let ws = null;
-function connectWS() {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws/events`);
-  ws.onopen = () => { $('ws-status').textContent = '🟢 online'; $('ws-status').className = 'ml-4 text-xs text-emerald-400'; };
-  ws.onclose = () => { $('ws-status').textContent = '🔴 offline'; $('ws-status').className = 'ml-4 text-xs text-red-400'; setTimeout(connectWS, 3000); };
-  ws.onmessage = (event) => { try { const data = JSON.parse(event.data); if (data.name.startsWith('workflow.') || data.name.startsWith('task.') || data.name.startsWith('approval.')) { loadTasks(); loadApprovals(); loadAgents(); } showToast(data.name, data.source || 'event'); } catch (e) { console.warn(e); } };
+
+let wsReconnectTimer = null;
+let wsConnectTimer = null;
+
+let wsReconnectDelay = 3000;
+
+let wsStopped = false;
+let wsPolicyBlocked = false;
+
+function setWSStatus(message, color) {
+    const status = $('ws-status');
+
+    if (!status) return;
+
+    status.textContent = message;
+    status.className = 'ml-4 text-xs ' + color;
 }
+
+function clearWSReconnectTimer() {
+    if (wsReconnectTimer !== null) {
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = null;
+    }
+}
+
+function clearWSConnectTimer() {
+    if (wsConnectTimer !== null) {
+        clearTimeout(wsConnectTimer);
+        wsConnectTimer = null;
+    }
+}
+
+function scheduleWSReconnect() {
+    if (
+        wsStopped ||
+        wsPolicyBlocked ||
+        wsReconnectTimer !== null
+    ) {
+        return;
+    }
+
+    const delay = wsReconnectDelay;
+
+    wsReconnectDelay = Math.min(
+        wsReconnectDelay * 2,
+        30000
+    );
+
+    wsReconnectTimer = setTimeout(() => {
+        wsReconnectTimer = null;
+        connectWS();
+    }, delay);
+}
+
+function connectWS() {
+    if (
+        wsStopped ||
+        wsPolicyBlocked ||
+        wsReconnectTimer !== null
+    ) {
+        return;
+    }
+
+    if (ws && ws.readyState !== WebSocket.CLOSED) {
+        return;
+    }
+
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+
+    let socket;
+
+    try {
+        socket = new WebSocket(
+            `${proto}://${location.host}/ws/events`
+        );
+
+        ws = socket;
+
+        setWSStatus(
+            '🟡 connecting',
+            'text-yellow-400'
+        );
+
+    } catch (error) {
+        ws = null;
+
+        setWSStatus('🔴 offline', 'text-red-400');
+        scheduleWSReconnect();
+
+        return;
+    }
+
+    socket.onopen = () => {
+        if (ws !== socket || wsStopped) return;
+
+        clearWSConnectTimer();
+
+        wsReconnectDelay = 3000;
+
+        setWSStatus(
+            '🟢 online',
+            'text-emerald-400'
+        );
+    };
+
+    socket.onclose = (event) => {
+        if (ws !== socket) return;
+
+        clearWSConnectTimer();
+
+        ws = null;
+
+        setWSStatus('🔴 offline', 'text-red-400');
+
+        if (event.code === 1008) {
+            wsPolicyBlocked = true;
+
+            setWSStatus(
+                '🔴 offline — доступ запрещён',
+                'text-red-400'
+            );
+
+            return;
+        }
+
+        scheduleWSReconnect();
+    };
+
+    socket.onerror = () => {
+        if (ws !== socket || wsStopped) return;
+
+        setWSStatus('🔴 offline', 'text-red-400');
+
+        try {
+            socket.close();
+        } catch (error) {
+            clearWSConnectTimer();
+            ws = null;
+            scheduleWSReconnect();
+        }
+    };
+
+    socket.onmessage = (event) => {
+        if (
+            ws !== socket ||
+            wsStopped ||
+            socket.readyState !== WebSocket.OPEN
+        ) {
+            return;
+        }
+
+        if (typeof event.data !== 'string') return;
+
+        try {
+            const data = JSON.parse(event.data);
+
+            if (
+                !data ||
+                typeof data.name !== 'string' ||
+                !data.name.trim()
+            ) {
+                return;
+            }
+
+            const name = data.name;
+
+            if (
+                name.startsWith('workflow.') ||
+                name.startsWith('task.') ||
+                name.startsWith('approval.')
+            ) {
+                loadTasks();
+                loadApprovals();
+                loadAgents();
+            } else if (
+                name.startsWith('agent.') ||
+                name.startsWith('component.') ||
+                name.startsWith('application.')
+            ) {
+                loadAgents();
+            }
+
+            showToast(
+                name,
+                typeof data.source === 'string'
+                    ? data.source
+                    : 'event'
+            );
+
+        } catch (error) {
+            console.warn('Invalid WebSocket event');
+        }
+    };
+
+    wsConnectTimer = setTimeout(() => {
+        if (
+            ws !== socket ||
+            socket.readyState !== WebSocket.CONNECTING
+        ) {
+            return;
+        }
+
+        wsConnectTimer = null;
+        ws = null;
+
+        try {
+            socket.close();
+        } catch (error) {
+            console.warn('WebSocket close failed');
+        }
+
+        setWSStatus('🔴 offline', 'text-red-400');
+
+        scheduleWSReconnect();
+    }, 10000);
+}
+
+function stopWS() {
+    wsStopped = true;
+
+    clearWSReconnectTimer();
+    clearWSConnectTimer();
+
+    const socket = ws;
+    ws = null;
+
+    if (
+        socket &&
+        (
+            socket.readyState === WebSocket.CONNECTING ||
+            socket.readyState === WebSocket.OPEN
+        )
+    ) {
+        try {
+            socket.close();
+        } catch (error) {
+            console.warn('WebSocket close failed');
+        }
+    }
+
+    setWSStatus('🔴 offline', 'text-red-400');
+}
+
+window.addEventListener('pagehide', stopWS);
+
+window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+        wsStopped = false;
+        connectWS();
+    }
+});
+
 connectWS();
 </script>
 </body>

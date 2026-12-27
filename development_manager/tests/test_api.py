@@ -424,7 +424,7 @@ def test_api_logs_error_masks_secret(client, monkeypatch):
         def is_file(self):
             return True
 
-        def read_text(self, *args, **kwargs):
+        def open(self, *args, **kwargs):
             raise OSError(f"password={secret}")
 
     monkeypatch.setattr(
@@ -449,10 +449,21 @@ def test_api_workflow_masks_result(client, monkeypatch):
     async def run(workflow):
         return SimpleNamespace(
             to_dict=lambda: {
+                "workflow_id": workflow.workflow_id,
                 "success": True,
+                "started_at": "2026-12-24T00:00:00+00:00",
+                "completed_at": "2026-12-24T00:00:01+00:00",
+                "error": None,
                 "results": {
-                    "password": secret,
-                    "count": 42,
+                    "TEST-STEP": {
+                        "agent": "Testing Agent",
+                        "success": True,
+                        "output": {
+                            "password": secret,
+                            "count": 42,
+                        },
+                        "error": None,
+                    },
                 },
             }
         )
@@ -467,7 +478,10 @@ def test_api_workflow_masks_result(client, monkeypatch):
 
     assert response.status_code == 200
     assert secret not in response.text
-    assert response.json()["results"]["count"] == 42
+
+    output = response.json()["results"]["TEST-STEP"]["output"]
+    assert output["count"] == 42
+    assert output["password"] == "***"
 
 
 async def test_background_workflow_masks_console(

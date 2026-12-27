@@ -11,7 +11,7 @@ from jarvis.gateway.api.api_keys import get_api_key_store
 
 
 SESSION_KEY = "authenticated"
-PUBLIC_PATHS = {"/login", "/api/auth/login"}
+PUBLIC_PATHS = {"/login", "/api/auth/login", "/assets/tailwind.css"}
 
 def get_session_secret_key() -> str:
     secret_key = os.getenv("JARVIS_SECRET_KEY", "")

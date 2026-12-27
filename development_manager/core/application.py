@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from development_manager.core.component_registry import ComponentRegistry
@@ -22,13 +23,22 @@ class Application:
         logger: logging.Logger | None = None,
     ) -> None:
         self.registry = registry or ComponentRegistry()
-        self.event_history = event_history or EventHistory()
-        self.event_bus = event_bus or EventBus()
+        self.event_bus = event_bus if event_bus is not None else EventBus()
+
+        if event_history is not None:
+            self.event_history = event_history
+        elif self.event_bus.event_history is not None:
+            self.event_history = self.event_bus.event_history
+        else:
+            self.event_history = EventHistory()
+
+        self.event_bus.bind_history(self.event_history)
         self.logger = logger or logging.getLogger(
             "development_manager.application"
         )
         self._initialized = False
         self._running = False
+        self._cleanup_required = False
 
     @property
     def initialized(self) -> bool:
@@ -39,7 +49,6 @@ class Application:
         return self._running
 
     async def publish_event(self, event: Event) -> int:
-        self.event_history.add(event)
         return await self.event_bus.publish(event)
 
     async def _publish_lifecycle_event(
@@ -66,15 +75,27 @@ class Application:
             return
 
         setup_logging()
-
         self.logger.info("Initializing application")
 
         try:
+            if self._cleanup_required:
+                await self.registry.stop_all()
+                self._cleanup_required = False
+
+            self._cleanup_required = True
             await self.registry.initialize_all()
+
             self._initialized = True
             self.logger.info("Application initialized")
 
+        except asyncio.CancelledError:
+            self._initialized = False
+            self._running = False
+            raise
+
         except Exception as exc:
+            self._initialized = False
+            self._running = False
             self.logger.exception("Application initialization failed")
 
             await self._publish_lifecycle_event(
@@ -88,6 +109,24 @@ class Application:
             raise ComponentError(
                 "Application initialization failed"
             ) from exc
+
+    async def _rollback_failed_start(
+        self, *, preserve_failed: bool = False
+    ) -> None:
+        self._initialized = False
+        self._running = False
+
+        try:
+            if preserve_failed:
+                await self.registry.stop_all(preserve_failed=True)
+            else:
+                await self.registry.stop_all()
+
+            self._cleanup_required = preserve_failed
+
+        except (Exception, asyncio.CancelledError):
+            self._cleanup_required = True
+            self.logger.exception("Application startup rollback failed")
 
     async def start(self) -> None:
         if self._running:
@@ -104,15 +143,19 @@ class Application:
 
             await self._publish_lifecycle_event(
                 EventType.APPLICATION_STARTED,
-                {
-                    "status": "running",
-                },
+                {"status": "running"},
             )
 
             self.logger.info("Application started")
 
+        except asyncio.CancelledError:
+            await self._rollback_failed_start()
+            raise
+
         except Exception as exc:
             self.logger.exception("Application startup failed")
+
+            await self._rollback_failed_start(preserve_failed=True)
 
             await self._publish_lifecycle_event(
                 EventType.APPLICATION_ERROR,
@@ -127,25 +170,27 @@ class Application:
             ) from exc
 
     async def stop(self) -> None:
-        if not self._initialized and not self._running:
+        if not (
+            self._initialized
+            or self._running
+            or self._cleanup_required
+        ):
             return
 
         self.logger.info("Stopping application")
 
+        self._running = False
+        self._initialized = False
+        self._cleanup_required = True
+
         try:
             await self.registry.stop_all()
+            self._cleanup_required = False
 
             await self._publish_lifecycle_event(
                 EventType.APPLICATION_STOPPED,
-                {
-                    "status": "stopped",
-                },
+                {"status": "stopped"},
             )
-
-            
-
-            self._running = False
-            self._initialized = False
 
             self.logger.info("Application stopped")
 

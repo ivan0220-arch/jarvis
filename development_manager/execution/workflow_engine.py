@@ -1,4 +1,4 @@
-﻿
+
 from __future__ import annotations
 
 import asyncio
@@ -107,6 +107,7 @@ class WorkflowEngine:
         started_at = datetime.now(timezone.utc)
         done: dict[str, AgentResult] = {}
         current_step: WorkflowStep | None = None
+        terminal_started = False
 
         await self._publish_event(
             EventType.WORKFLOW_STARTED,
@@ -173,6 +174,7 @@ class WorkflowEngine:
                     raise
 
             completed_at = datetime.now(timezone.utc)
+            terminal_started = True
 
             await self._publish_event(
                 EventType.WORKFLOW_COMPLETED,
@@ -191,7 +193,45 @@ class WorkflowEngine:
                 results=done,
             )
 
+        except asyncio.CancelledError:
+            if not terminal_started:
+                cancelled_task_id = None
+
+                if (
+                    current_step is not None
+                    and current_step.task.task_id not in done
+                ):
+                    cancelled_task_id = current_step.task.task_id
+
+                    await self._publish_event(
+                        EventType.TASK_CANCELLED,
+                        {
+                            "workflow_id": workflow.workflow_id,
+                            "task_id": cancelled_task_id,
+                            "agent": current_step.agent_name,
+                            "reason": "execution cancelled",
+                        },
+                    )
+
+                await self._publish_event(
+                    EventType.WORKFLOW_CANCELLED,
+                    {
+                        "workflow_id": workflow.workflow_id,
+                        "cancelled_task_id": cancelled_task_id,
+                        "tasks_completed": len(done),
+                    },
+                )
+
+            raise
+
         except WorkflowError as exc:
+            self._logger.warning(
+                "Workflow failed: workflow_id=%s task_id=%s error_type=%s",
+                workflow.workflow_id,
+                current_step.task.task_id if current_step else None,
+                type(exc).__name__,
+            )
+
             await self._publish_event(
                 EventType.WORKFLOW_FAILED,
                 {
@@ -279,21 +319,58 @@ class WorkflowEngine:
                 timeout=self._timeout,
             )
         except asyncio.TimeoutError as exc:
-            self._record_failure(step, f"timeout after {self._timeout}s")
-            raise WorkflowError(
+            self._logger.warning(
+                "Workflow task timed out: task_id=%s timeout_seconds=%s",
+                step.task.task_id,
+                self._timeout,
+            )
+
+            error_text = (
                 f"Step '{step.task.task_id}' timed out after {self._timeout}s"
-            ) from exc
+            )
+            self._persist_failed_execution(step, error_text)
+            self._record_failure(step, f"timeout after {self._timeout}s")
+            raise WorkflowError(error_text) from exc
 
         output = result.output
 
         if isinstance(output, dict) and output.get("success") is False:
-            error_text = output.get("error") or "tool failed"
+            error_text = str(output.get("error") or "tool failed")
+            self._persist_failed_execution(
+                step,
+                error_text,
+                output=result.output,
+            )
             self._record_failure(step, error_text)
             raise WorkflowError(
                 f"Step '{step.task.task_id}' tool failed: {error_text}"
             )
 
         return result
+
+    def _persist_failed_execution(
+        self,
+        step: WorkflowStep,
+        error_text: str,
+        output: Any = None,
+    ) -> None:
+        if self._knowledge_base is None:
+            return
+
+        try:
+            self._knowledge_base.record_task(
+                task_id=step.task.task_id,
+                agent=step.agent_name,
+                description=step.task.description,
+                success=False,
+                output=output,
+                error=error_text,
+            )
+        except Exception:
+            self._logger.exception(
+                "Failed to persist unsuccessful task %s to KnowledgeBase",
+                step.task.task_id,
+            )
 
     def _persist(self, step: WorkflowStep, result: AgentResult) -> None:
         if self._knowledge_base is None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -36,6 +37,9 @@ class Tool(ABC):
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self._logger = logging.getLogger(
+            "development_manager.tool_registry"
+        )
 
     def register(self, tool: Tool) -> None:
         if not isinstance(tool, Tool):
@@ -79,7 +83,19 @@ class ToolRegistry:
                 error="Tool name cannot be empty",
             )
 
-        def failure(error: str) -> ToolResult:
+        def failure(
+            error: str,
+            *,
+            reason: str = "invalid request or result",
+            level: int = logging.WARNING,
+        ) -> ToolResult:
+            self._logger.log(
+                level,
+                "Tool execution failed: tool=%s reason=%s",
+                name,
+                reason,
+            )
+
             return ToolResult(
                 tool=name,
                 success=False,
@@ -109,7 +125,7 @@ class ToolRegistry:
         try:
             tool = self.get(name)
         except KeyError as exc:
-            return failure(str(exc))
+            return failure(str(exc), reason="unknown tool")
 
         timer = None
 
@@ -127,15 +143,23 @@ class ToolRegistry:
 
         except TimeoutError as exc:
             if timer is not None and timer.expired():
-                return failure(f"Tool execution timeout after {seconds}s")
+                return failure(f"Tool execution timeout after {seconds}s", reason="timeout")
 
-            return failure(str(exc) or type(exc).__name__)
+            return failure(
+                str(exc) or type(exc).__name__,
+                reason=type(exc).__name__,
+                level=logging.ERROR,
+            )
 
         except Exception as exc:
-            return failure(str(exc) or type(exc).__name__)
+            return failure(
+                str(exc) or type(exc).__name__,
+                reason=type(exc).__name__,
+                level=logging.ERROR,
+            )
 
         if timer is not None and timer.expired():
-            return failure(f"Tool execution timeout after {seconds}s")
+            return failure(f"Tool execution timeout after {seconds}s", reason="timeout")
 
         if not isinstance(result, ToolResult):
             return failure("Tool returned an invalid result")
@@ -145,5 +169,11 @@ class ToolRegistry:
 
         if not isinstance(result.success, bool):
             return failure("Tool result success must be a boolean")
+
+        if not result.success:
+            self._logger.warning(
+                "Tool execution failed: tool=%s reason=reported failure",
+                name,
+            )
 
         return result

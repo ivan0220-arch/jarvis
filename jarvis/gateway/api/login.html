@@ -1,10 +1,10 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>J.A.R.V.I.S - Вход</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/assets/tailwind.css">
     <style>
         body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; }
         .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
@@ -25,16 +25,68 @@
     <script>
         async function login(e) {
             e.preventDefault();
-            const password = document.getElementById('password').value;
+
+            const passwordEl = document.getElementById('password');
             const errorEl = document.getElementById('error');
+            const button = e.currentTarget.querySelector('button[type="submit"]');
+
+            if (button.disabled) return;
+
             errorEl.classList.add('hidden');
-            const res = await fetch('/api/auth/login', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({password})
-            });
-            if (res.ok) { window.location.href = '/'; }
-            else { errorEl.textContent = 'Неверный пароль'; errorEl.classList.remove('hidden'); document.getElementById('password').value = ''; }
+
+            function showError(message) {
+                errorEl.textContent = message;
+                errorEl.classList.remove('hidden');
+            }
+
+            if (!passwordEl.value) {
+                showError('Введите пароль');
+                return;
+            }
+
+            button.disabled = true;
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        password: passwordEl.value
+                    }),
+                    signal: controller.signal
+                });
+
+                if (res.ok) {
+                    passwordEl.value = '';
+                    window.location.href = '/';
+                    return;
+                }
+
+                if (res.status === 429) {
+                    showError('Слишком много попыток. Попробуйте позже.');
+                } else if (res.status === 401 || res.status === 403) {
+                    showError('Неверный пароль');
+                    passwordEl.value = '';
+                    passwordEl.focus();
+                } else if (res.status === 422) {
+                    showError('Проверьте введённый пароль');
+                } else {
+                    showError('Ошибка сервера. Попробуйте позже.');
+                }
+
+            } catch (error) {
+                if (error.name === 'AbortError') {
+                    showError('Сервер не отвечает');
+                } else {
+                    showError('Нет соединения с сервером JARVIS');
+                }
+            } finally {
+                clearTimeout(timer);
+                button.disabled = false;
+            }
         }
     </script>
 </body>

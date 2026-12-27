@@ -24,6 +24,7 @@ class BaseComponent(ABC):
             f"development_manager.{metadata.name}"
         )
         self._lifecycle_lock = Lock()
+        self._rollback_cleaned = False
 
     @property
     def metadata(self) -> ComponentMetadata:
@@ -57,6 +58,11 @@ class BaseComponent(ABC):
                 await self.on_initialize()
                 self._state = ComponentState.READY
                 self._logger.info("Component initialized")
+
+            except CancelledError:
+                self._state = ComponentState.FAILED
+                raise
+
             except Exception as exc:
                 self._state = ComponentState.FAILED
                 self._logger.exception("Component initialization failed")
@@ -81,6 +87,11 @@ class BaseComponent(ABC):
                 await self.on_start()
                 self._state = ComponentState.RUNNING
                 self._logger.info("Component started")
+
+            except CancelledError:
+                self._state = ComponentState.FAILED
+                raise
+
             except Exception as exc:
                 self._state = ComponentState.FAILED
                 self._logger.exception("Component startup failed")
@@ -89,6 +100,12 @@ class BaseComponent(ABC):
                 ) from exc
 
     async def stop(self) -> None:
+        await self._stop(preserve_failed=False)
+
+    async def rollback(self) -> None:
+        await self._stop(preserve_failed=True)
+
+    async def _stop(self, *, preserve_failed: bool) -> None:
         async with self._lifecycle_lock:
             if self._state in {
                 ComponentState.CREATED,
@@ -97,6 +114,14 @@ class BaseComponent(ABC):
                 return
 
             previous_state = self._state
+
+            if (
+                preserve_failed
+                and previous_state == ComponentState.FAILED
+                and self._rollback_cleaned
+            ):
+                return
+
             self._state = ComponentState.STOPPING
             self._logger.info("Stopping component")
 
@@ -111,10 +136,32 @@ class BaseComponent(ABC):
                         self._state = previous_state
                         raise
 
+                if preserve_failed:
+                    await self.on_rollback()
+                elif self._rollback_cleaned:
+                    await self._recover_after_rollback()
+                else:
                     await self.on_stop()
 
-                self._state = ComponentState.STOPPED
-                self._logger.info("Component stopped")
+                if (
+                    preserve_failed
+                    and previous_state == ComponentState.FAILED
+                ):
+                    self._rollback_cleaned = True
+                    self._state = ComponentState.FAILED
+                    self._logger.info(
+                        "Rollback completed; FAILED state preserved"
+                    )
+                else:
+                    self._rollback_cleaned = False
+                    self._state = ComponentState.STOPPED
+                    self._logger.info("Component stopped")
+
+            except CancelledError:
+                if self._state == ComponentState.STOPPING:
+                    self._state = ComponentState.FAILED
+                raise
+
             except Exception as exc:
                 self._state = ComponentState.FAILED
                 self._logger.exception("Component shutdown failed")
@@ -137,6 +184,12 @@ class BaseComponent(ABC):
                 else f"Component state: {self._state.value}"
             ),
         )
+
+    async def on_rollback(self) -> None:
+        await self.on_stop()
+
+    async def _recover_after_rollback(self) -> None:
+        return None
 
     async def _before_stop(self) -> None:
         return None

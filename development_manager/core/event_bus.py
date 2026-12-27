@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from development_manager.core.events import Event, EventSubscription
 from development_manager.core.exceptions import ComponentError
+from development_manager.core.event_history import EventHistory
 
 
 EventHandler = Callable[[Event], Awaitable[None] | None]
@@ -53,6 +54,7 @@ class EventBus:
                 "Maximum concurrent handlers must be a positive integer"
             )
 
+        self._event_history: EventHistory | None = None
         self._handlers: dict[str, dict[str, EventHandler]] = defaultdict(dict)
         self._lock = asyncio.Lock()
         self._semaphore = asyncio.Semaphore(max_concurrent_handlers)
@@ -74,6 +76,22 @@ class EventBus:
         self._logger = logger or logging.getLogger(
             "development_manager.event_bus"
         )
+
+    @property
+    def event_history(self) -> EventHistory | None:
+        return self._event_history
+
+    def bind_history(self, history: EventHistory) -> None:
+        if not isinstance(history, EventHistory):
+            raise ComponentError("Expected EventHistory instance")
+
+        if (
+            self._event_history is not None
+            and self._event_history is not history
+        ):
+            raise ComponentError("EventBus already has a different history")
+
+        self._event_history = history
 
     @property
     def stats(self) -> dict[str, int]:
@@ -217,6 +235,9 @@ class EventBus:
         current_chain = chain + (event.name,)
 
         async with self._lock:
+            if self._event_history is not None:
+                self._event_history.add(event)
+
             handlers = tuple(
                 self._handlers.get(event.name, {}).values()
             )

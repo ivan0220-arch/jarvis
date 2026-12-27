@@ -26,6 +26,7 @@ class EventType(StrEnum):
     WORKFLOW_STARTED = "workflow.started"
     WORKFLOW_COMPLETED = "workflow.completed"
     WORKFLOW_FAILED = "workflow.failed"
+    WORKFLOW_CANCELLED = "workflow.cancelled"
 
     RESOURCE_WARNING = "resource.warning"
     RESOURCE_LIMIT_REACHED = "resource.limit_reached"

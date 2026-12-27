@@ -57,28 +57,49 @@ class ComponentRegistry:
     def component_names(self) -> tuple[str, ...]:
         return tuple(self._components.keys())
 
+    async def _rollback_components(
+        self,
+        components: tuple[BaseComponent, ...],
+        operation: str,
+        preserve_failed: bool,
+    ) -> None:
+        for component in reversed(components):
+            try:
+                if preserve_failed:
+                    await component.rollback()
+                else:
+                    await component.stop()
+            except (Exception, asyncio.CancelledError):
+                self._logger.exception(
+                    "%s rollback failed: %s",
+                    operation,
+                    component.metadata.name,
+                )
+
     async def initialize_all(self) -> None:
         async with self._lifecycle_lock:
-            initialized: list[BaseComponent] = []
+            attempted: list[BaseComponent] = []
 
             try:
-                for component in self._components.values():
+                for component in tuple(self._components.values()):
+                    attempted.append(component)
                     await component.initialize()
-                    initialized.append(component)
 
-            except Exception as exc:
+            except (Exception, asyncio.CancelledError) as exc:
                 self._logger.exception(
                     "Component initialization sequence failed"
                 )
 
-                for component in reversed(initialized):
-                    try:
-                        await component.stop()
-                    except Exception:
-                        self._logger.exception(
-                            "Initialization rollback failed: %s",
-                            component.metadata.name,
-                        )
+                await self._rollback_components(
+                    tuple(attempted),
+                    "Initialization",
+                    preserve_failed=not isinstance(
+                        exc, asyncio.CancelledError
+                    ),
+                )
+
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
 
                 raise ComponentError(
                     "Failed to initialize registered components"
@@ -86,46 +107,67 @@ class ComponentRegistry:
 
     async def start_all(self) -> None:
         async with self._lifecycle_lock:
-            started: list[BaseComponent] = []
+            components = tuple(self._components.values())
 
             try:
-                for component in self._components.values():
+                for component in components:
                     await component.start()
-                    started.append(component)
 
-            except Exception as exc:
+            except (Exception, asyncio.CancelledError) as exc:
                 self._logger.exception(
                     "Component startup sequence failed"
                 )
 
-                for component in reversed(started):
-                    try:
-                        await component.stop()
-                    except Exception:
-                        self._logger.exception(
-                            "Startup rollback failed: %s",
-                            component.metadata.name,
-                        )
+                await self._rollback_components(
+                    components,
+                    "Startup",
+                    preserve_failed=not isinstance(
+                        exc, asyncio.CancelledError
+                    ),
+                )
+
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
 
                 raise ComponentError(
                     "Failed to start registered components"
                 ) from exc
 
-    async def stop_all(self) -> None:
+    async def stop_all(
+        self, *, preserve_failed: bool = False
+    ) -> None:
         async with self._lifecycle_lock:
             errors: list[str] = []
+            cancelled = None
 
             for component in reversed(
                 tuple(self._components.values())
             ):
                 try:
-                    await component.stop()
-                except Exception as exc:
+                    if preserve_failed:
+                        await component.rollback()
+                    else:
+                        await component.stop()
+
+                except asyncio.CancelledError as exc:
+                    if cancelled is None:
+                        cancelled = exc
+
+                    self._logger.warning(
+                        "Component shutdown cancelled: %s",
+                        component.metadata.name,
+                    )
+
+                except Exception:
                     errors.append(component.metadata.name)
+
                     self._logger.exception(
                         "Failed to stop component: %s",
                         component.metadata.name,
                     )
+
+            if cancelled is not None:
+                raise cancelled
 
             if errors:
                 raise ComponentError(
