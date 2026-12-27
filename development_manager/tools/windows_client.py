@@ -151,6 +151,10 @@ class WindowsClientTool(Tool):
                 })
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 2:
+                    continue
+                raise
 
         return self._success({
             "count": len(services),
