@@ -3,7 +3,6 @@ from pathlib import Path
 from threading import Lock
 
 import numpy as np
-import sounddevice as sd
 import torch
 
 from jarvis.voice_engine.interfaces import TTSInterface
@@ -88,6 +87,8 @@ class SileroAdapter(TTSInterface):
                 "Текущая модель Silero поддерживает только русский язык."
             )
 
+        import sounddevice as sd
+
         model = self.load_model()
 
         try:
@@ -118,5 +119,7 @@ class SileroAdapter(TTSInterface):
 
     def stop(self):
         """Немедленная остановка воспроизведения."""
+
+        import sounddevice as sd
 
         sd.stop()

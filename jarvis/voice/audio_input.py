@@ -4,7 +4,6 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
-import sounddevice as sd
 import soundfile as sf
 
 from scipy.signal import butter, sosfiltfilt
@@ -30,6 +29,8 @@ class AudioInput:
         self.speech_timeout = 10
 
     def get_devices(self):
+        import sounddevice as sd
+
         devices = sd.query_devices()
         result = ["=== АУДИОУСТРОЙСТВА JARVIS ==="]
 
@@ -45,6 +46,8 @@ class AudioInput:
         return "\n\n".join(result)
 
     def get_default_microphone(self):
+        import sounddevice as sd
+
         device = sd.query_devices(self.device, kind="input")
         return device["name"]
 
@@ -91,6 +94,8 @@ class AudioInput:
         return recording.astype(np.float32)
 
     def test_microphone(self, duration=5):
+        import sounddevice as sd
+
         device_info = sd.query_devices(
             self.device,
             kind="input"
@@ -127,6 +132,8 @@ class AudioInput:
         max_duration=15,
         min_duration=0.3
     ):
+        import sounddevice as sd
+
         device_info = sd.query_devices(
             self.device,
             kind="input"
@@ -274,6 +281,8 @@ class AudioInput:
         return str(filename)
 
     def record_audio(self, duration=5):
+        import sounddevice as sd
+
         device_info = sd.query_devices(
             self.device,
             kind="input"

@@ -88,3 +88,36 @@ def test_voice_exit_command(run_voice):
     audio.record_until_silence.assert_called_once()
 
     assert instance.running is False
+
+def test_voice_import_without_audio_device():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = """
+import sys
+import importlib.abc
+
+class BlockAudio(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "sounddevice":
+            raise RuntimeError("Audio backend unavailable")
+
+sys.meta_path.insert(0, BlockAudio())
+
+from jarvis.voice_engine import controller
+
+controller.AudioInput()
+
+assert "sounddevice" not in sys.modules
+"""
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
