@@ -31,6 +31,10 @@ from development_manager.core.tool import ToolRegistry, ToolRequest
 from development_manager.tools import register_all_tools
 from development_manager.security.approval_system import ApprovalSystem
 
+from development_manager.execution.linux_worker_bootstrap import (
+    configure_linux_worker,
+    read_linux_worker_enabled,
+)
 from development_manager.core.application import Application
 from development_manager.core.contracts import ComponentState, HealthStatus
 from development_manager.core.events import Event
@@ -124,14 +128,29 @@ token_tracker = TokenUsageTracker()
 # --- Init: agents, orchestrator, websocket manager ---
 
 wf_app = Application()
+
+linux_worker = configure_linux_worker(
+    wf_app,
+    tools,
+    KB_PATH.parent / "linux_worker",
+    enabled=read_linux_worker_enabled(),
+)
 websocket_manager = WebSocketManager(wf_app.event_bus)
 system_info = SystemInfo()
 
 wf_registry = AgentRegistry()
 wf_registry.register(ArchitectAgent(tools=tools))
-wf_registry.register(DeveloperAgent(tools=tools))
+wf_registry.register(
+    DeveloperAgent(
+        tools=tools, hybrid_syntax=linux_worker is not None
+    )
+)
 wf_registry.register(SecurityAgent(tools=tools))
-wf_registry.register(TestingAgent(tools=tools))
+wf_registry.register(
+    TestingAgent(
+        tools=tools, hybrid_syntax=linux_worker is not None
+    )
+)
 
 wf_orch = OrchestratorComponent(wf_registry)
 wf_app.registry.register(wf_orch)

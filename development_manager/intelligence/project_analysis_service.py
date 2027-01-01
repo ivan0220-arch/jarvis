@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 
@@ -8,10 +8,6 @@ from development_manager.core.tool import ToolRequest
 
 from development_manager.security.path_policy import (
     FileAccessPolicy,
-)
-
-from development_manager.tools.deterministic import (
-    ProjectScanTool,
 )
 
 from development_manager.intelligence.code_analysis_report import (
@@ -32,6 +28,8 @@ class ProjectAnalysisService:
         max_files: int = 2000,
         max_total_bytes: int = 8 * 1024 * 1024,
     ):
+        from development_manager.tools.deterministic import ProjectScanTool
+
         self._scanner = ProjectScanTool(
             policy=policy,
             max_files=max_files,

@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import socket
 import threading
 import time
@@ -350,6 +350,31 @@ def test_jarvis_complete_system(tmp_path, monkeypatch):
                 assert page.request.get(
                     base + "/api/tools"
                 ).status == 401
+
+                page.evaluate(
+                    "window.integrationSocket.close(1000)"
+                )
+
+                page.wait_for_function(
+                    "window.integrationSocket.readyState === WebSocket.CLOSED",
+                    timeout=10000,
+                )
+
+                async def wait_disconnected():
+                    async with asyncio.timeout(5):
+                        while websocket_manager.clients:
+                            await asyncio.sleep(0.02)
+
+                disconnect_future = asyncio.run_coroutine_threadsafe(
+                    wait_disconnected(),
+                    loop,
+                )
+
+                try:
+                    disconnect_future.result(timeout=6)
+                finally:
+                    if not disconnect_future.done():
+                        disconnect_future.cancel()
 
                 context.close()
 

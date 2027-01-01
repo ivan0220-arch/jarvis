@@ -7,6 +7,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from development_manager.execution.sandbox_diagnostics import (
+    SandboxTestDiagnostic,
+    MAX_DIAGNOSTICS,
+)
+
 from development_manager.execution.code_change_proposal import (
     CodeChangeProposal,
     ChangeOperation,
@@ -55,6 +60,7 @@ class SandboxTestOutcome:
     failed: int
     errors: int
     skipped: int = 0
+    diagnostics: tuple[SandboxTestDiagnostic, ...] = ()
 
 
 class SandboxTestBackend(ABC):
@@ -106,7 +112,15 @@ class AutomaticTestingService:
 
     @staticmethod
     def _classify(outcome):
-        if type(outcome) is not SandboxTestOutcome:
+        if (
+            type(outcome) is not SandboxTestOutcome
+            or type(outcome.diagnostics) is not tuple
+            or len(outcome.diagnostics) > MAX_DIAGNOSTICS
+            or any(
+                type(item) is not SandboxTestDiagnostic
+                for item in outcome.diagnostics
+            )
+        ):
             return TestRunState.ERROR
 
         values = (
